@@ -350,7 +350,7 @@ button, input { font: inherit; }
 .question-list { display: grid; gap: calc(8px * var(--content-scale)); margin: calc(16px * var(--content-scale)) 0 0; padding: 0; list-style: none; }
 .question-list--two { display: block; column-count: 2; column-gap: 28px; column-rule: var(--rule-hair) solid var(--color-rule); }
 .question-list--two .question { margin-block-end: calc(9px * var(--content-scale)); break-inside: avoid-column; }
-.question-list--two .option-grid { grid-template-columns: minmax(0, 1fr); }
+.question-list--two .option-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--space-xs); }
 .question-list--two .answer-rule { max-width: none; }
 .question { break-inside: avoid; page-break-inside: avoid; }
 .translation-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-xs); align-items: baseline; }
@@ -870,12 +870,12 @@ function pdfChoiceQuestion(question, compact, factor) {
     fontSize: 9 * factor,
     margin: [0, 2 * factor, 6, 2 * factor]
   }));
-  const body = compact ? optionCells.map((option) => [option]) : [[optionCells[0], optionCells[1]], [optionCells[2], optionCells[3]]];
+  const body = [[optionCells[0], optionCells[1]], [optionCells[2], optionCells[3]]];
   return {
     unbreakable: true,
     stack: [
       { text: [{ text: `${question.number}. `, bold: true }, `${question.ru} / ${question.kk}`], fontSize: 9.5 * factor, lineHeight: 1.2 },
-      { table: { widths: compact ? ["*"] : ["50%", "50%"], body }, layout: "noBorders", margin: [compact ? 9 : 18, 2 * factor, 0, 0] }
+      { table: { widths: ["50%", "50%"], body }, layout: "noBorders", margin: [compact ? 7 : 18, 2 * factor, 0, 0] }
     ],
     margin: [0, 0, 0, (compact ? 6 : 9) * factor]
   };
