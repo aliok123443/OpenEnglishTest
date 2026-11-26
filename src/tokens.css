@@ -47,6 +47,8 @@
   --sheet-pad-x: 14mm;
   --sheet-pad-top: 13mm;
   --sheet-pad-bottom: 15mm;
+  --paper-width: 794px;
+  --paper-height: 1123px;
   --radius-control: 2px;
   --rule-hair: 1px;
   --rule-bar: 2px;

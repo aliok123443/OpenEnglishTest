@@ -7,7 +7,7 @@ import {
   paginate,
   validateMultipleChoice,
   validateVocabulary
-} from "../dist/vocabulary.js";
+} from "../src/vocabulary.js";
 
 function seededRandom(seed) {
   let state = seed >>> 0;

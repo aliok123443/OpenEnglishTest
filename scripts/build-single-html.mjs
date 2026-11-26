@@ -1,0 +1,31 @@
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (relativePath) => readFile(path.join(root, relativePath), "utf8");
+const safeScript = (source) => source.replaceAll("</script", "<\\/script");
+const encodedScript = (source, label) => `<script data-bundled="${label}">(0,eval)(atob("${Buffer.from(source, "utf8").toString("base64")}"));</script>`;
+
+const [template, tokens, base, styles, vocabulary, app, pdfMake, pdfFonts] = await Promise.all([
+  read("src/index.template"),
+  read("src/tokens.css"),
+  read("src/base.css"),
+  read("src/styles.css"),
+  read("src/vocabulary.js"),
+  read("src/app.js"),
+  read("node_modules/pdfmake/build/pdfmake.min.js"),
+  read("node_modules/pdfmake/build/vfs_fonts.js")
+]);
+
+const pageStyles = styles.replace(/^@import[^\n]+\n/gm, "");
+const core = vocabulary.replace(/^export\s+/gm, "");
+const application = app.replace(/^import\s*\{[\s\S]*?\}\s*from\s*["']\.\/vocabulary\.js["'];\s*/m, "");
+
+const html = template
+  .replace("<!-- INLINE_STYLE -->", `<style>\n${tokens}\n${base}\n${pageStyles}\n</style>`)
+  .replace("<!-- INLINE_VENDOR -->", `${encodedScript(pdfMake, "pdfmake")}\n${encodedScript(pdfFonts, "pdf-fonts")}`)
+  .replace("<!-- INLINE_APP -->", `<script>\n${safeScript(core)}\n${safeScript(application)}\n</script>`);
+
+await writeFile(path.join(root, "dist/index.html"), html, "utf8");
+console.log(`Built standalone dist/index.html (${Buffer.byteLength(html).toLocaleString("en-US")} bytes).`);

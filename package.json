@@ -4,6 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/quiz.test.mjs"
+    "build": "node scripts/build-single-html.mjs",
+    "test": "node --test tests/quiz.test.mjs",
+    "test:e2e": "node tests/e2e-single-html.mjs"
+  },
+  "devDependencies": {
+    "pdfmake": "0.2.10",
+    "puppeteer-core": "25.19.0"
   }
 }
