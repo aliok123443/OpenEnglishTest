@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Create, preview, print and download a Unit 9 vocabulary test with Russian and Kazakh translations.">
+    <title>Unit 9 Vocabulary Test Generator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@500;600&family=Noto+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.10/pdfmake.min.js" defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.10/vfs_fonts.min.js" defer></script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#generator">Skip to test generator</a>
+    <header class="site-header">
+      <a class="wordmark" href="#generator" aria-label="Unit 9 Vocabulary Test home">Unit 9 Vocabulary Test</a>
+      <div class="header-facts" aria-label="Document summary">
+        <span>41 entries</span>
+        <span>A4 portrait</span>
+      </div>
+    </header>
+
+    <main id="generator" class="workspace">
+      <aside class="settings" aria-labelledby="settings-title">
+        <div class="settings-heading">
+          <h1 id="settings-title">Prepare the test</h1>
+          <p>Set the student details and choose the paper format.</p>
+        </div>
+
+        <form id="quiz-settings" novalidate>
+          <div class="field-grid">
+            <div class="field">
+              <label for="student-name">Student name</label>
+              <input id="student-name" name="studentName" type="text" autocomplete="name" placeholder="Leave blank for handwriting">
+            </div>
+            <div class="field">
+              <label for="student-group">Group</label>
+              <input id="student-group" name="studentGroup" type="text" autocomplete="organization" placeholder="Leave blank for handwriting">
+            </div>
+          </div>
+
+          <fieldset class="mode-fieldset">
+            <legend>Test format</legend>
+            <div class="mode-options">
+              <input id="mode-fill" name="mode" type="radio" value="fill" checked>
+              <label for="mode-fill">
+                <strong>Fill in the blanks</strong>
+                <span>Write each English word by hand.</span>
+              </label>
+              <input id="mode-choice" name="mode" type="radio" value="choice">
+              <label for="mode-choice">
+                <strong>A, B, C, D</strong>
+                <span>Mark one answer on paper.</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="action-group">
+            <button id="shuffle-button" class="button button-secondary" type="button">Shuffle words</button>
+            <button id="print-button" class="button button-secondary" type="button">Print worksheet</button>
+            <button id="pdf-button" class="button button-primary" type="button">Download PDF</button>
+          </div>
+        </form>
+
+        <div class="document-status" aria-live="polite">
+          <span id="page-summary">3 pages, 41 questions</span>
+          <span id="action-status">Ready to print</span>
+        </div>
+      </aside>
+
+      <section class="preview-region" aria-labelledby="preview-title">
+        <div class="preview-heading">
+          <div>
+            <h2 id="preview-title">Paper preview</h2>
+            <p>The exported worksheet matches these A4 pages.</p>
+          </div>
+          <span id="mode-summary" class="mode-summary">Fill in the blanks</span>
+        </div>
+        <div id="preview" class="preview-stack" aria-busy="false"></div>
+      </section>
+    </main>
+
+    <noscript>
+      <p class="noscript-message">JavaScript is required to generate and export the worksheet.</p>
+    </noscript>
+  </body>
+</html>
