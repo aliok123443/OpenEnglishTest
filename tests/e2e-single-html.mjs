@@ -1,99 +1,71 @@
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import os from "node:os";
+import { spawn, execFileSync } from "node:child_process";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 
-const browser = await puppeteer.launch({
-  executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-  headless: true,
-  args: ["--no-sandbox", "--allow-file-access-from-files"]
+const root = path.resolve(import.meta.dirname, "..");
+const wranglerBin = path.join(root, "node_modules", "wrangler", "bin", "wrangler.js");
+execFileSync(process.execPath, [wranglerBin, "d1", "migrations", "apply", "vocabulary-db", "--local"], { cwd: root, stdio: "pipe" });
+execFileSync(process.execPath, [wranglerBin, "d1", "execute", "vocabulary-db", "--local", "--file", "tests/fixtures/seed.sql"], { cwd: root, stdio: "pipe" });
+
+const server = spawn(process.execPath, [wranglerBin, "dev", "--port", "8787", "--var", "GEMINI_API_KEY:test-key", "--var", "ADMIN_PASSWORD:test-password", "--var", "SESSION_SECRET:test-session-secret"], {
+  cwd: root, stdio: ["ignore", "pipe", "pipe"], shell: false
 });
-const downloads = await fs.mkdtemp(path.join(os.tmpdir(), "quiz-single-html-"));
 
-try {
-  const page = await browser.newPage();
-  const errors = [];
-  const remoteRequests = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("request", (request) => {
-    if (/^https?:/i.test(request.url())) remoteRequests.push(request.url());
-  });
-  await page.setOfflineMode(true);
-  await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
-  await page.goto(pathToFileURL(path.resolve("dist/index.html")).href, { waitUntil: "load" });
-  await page.waitForSelector(".sheet");
-
-  assert.equal(await page.evaluate(() => Boolean(window.pdfMake)), true);
-  assert.deepEqual(remoteRequests, []);
-  assert.deepEqual(errors, []);
-
-  const readLayout = () => page.evaluate(() => ({
-    pages: document.querySelectorAll(".sheet").length,
-    columns: [...document.querySelectorAll(".sheet")].map((sheet) => Number(sheet.dataset.columns)),
-    questions: document.querySelectorAll(".question").length,
-    summary: document.querySelector("#layout-summary").textContent
-  }));
-
-  const setScale = async (value) => {
-    await page.evaluate((nextValue) => {
-      const control = document.querySelector("#worksheet-scale");
-      control.value = String(nextValue);
-      control.dispatchEvent(new Event("input", { bubbles: true }));
-    }, value);
-    await page.waitForFunction((expected) => document.querySelector("#scale-output")?.textContent === `${expected}%` && document.querySelector("#action-status")?.textContent.includes("Scale set"), {}, value);
-    return readLayout();
+let output = "";
+const waitForServer = new Promise((resolve, reject) => {
+  const timeout = setTimeout(() => reject(new Error(`Wrangler did not start:\n${output}`)), 30000);
+  const onData = (chunk) => {
+    output += chunk.toString();
+    if (output.includes("Ready on") || output.includes("localhost:8787")) { clearTimeout(timeout); resolve(); }
   };
+  server.stdout.on("data", onData);
+  server.stderr.on("data", onData);
+  server.on("exit", (code) => { if (code) reject(new Error(`Wrangler exited ${code}:\n${output}`)); });
+});
 
-  const layouts = {};
-  layouts.fill100 = await readLayout();
-  layouts.fill75 = await setScale(75);
-  layouts.fill115 = await setScale(115);
-  assert.equal(layouts.fill100.questions, 41);
-  assert.equal(layouts.fill75.questions, 41);
-  assert.equal(layouts.fill115.questions, 41);
-
-  await page.click("label[for='mode-choice']");
-  layouts.choice115 = await readLayout();
-  layouts.choice100 = await setScale(100);
-  await page.screenshot({ path: ".impeccable/shots/mcq-1440.png", fullPage: false });
-  layouts.choice75 = await setScale(75);
-  assert.equal(layouts.choice75.questions, 41);
-  assert.equal(await page.$$eval(".option", (items) => items.length), 164);
-  assert.ok(Object.values(layouts).some((layout) => layout.columns.includes(2)), "Auto layout never selected two columns");
-
-  const before = await page.$$eval(".translation", (items) => items.map((item) => item.textContent));
-  await page.click("#shuffle-button");
-  const after = await page.$$eval(".translation", (items) => items.map((item) => item.textContent));
-  assert.notDeepEqual(after, before);
-  const numbers = await page.$$eval(".question-number", (items) => items.map((item) => item.textContent));
-  assert.equal(numbers[0], "1.");
-  assert.equal(numbers.at(-1), "41.");
-
-  await page.evaluate(() => { window.__printed = false; window.print = () => { window.__printed = true; }; });
-  await page.click("#print-button");
-  assert.equal(await page.evaluate(() => window.__printed), true);
-
-  const client = await page.createCDPSession();
-  await client.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
-  await page.click("#pdf-button");
-  await page.waitForFunction(() => document.querySelector("#action-status")?.textContent === "PDF downloaded", { timeout: 30000 });
-  let files = [];
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    files = await fs.readdir(downloads);
-    if (files.some((file) => file.endsWith(".pdf")) && !files.some((file) => file.endsWith(".crdownload"))) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+let browser;
+try {
+  await waitForServer;
+  browser = await puppeteer.launch({ executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", headless: true, args: ["--no-sandbox"] });
+  const page = await browser.newPage();
+  page.setDefaultNavigationTimeout(90000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+  await page.goto("http://127.0.0.1:8787", { waitUntil: "domcontentloaded" });
+  try {
+    await page.waitForFunction(() => document.querySelector("#word-limit")?.max === "5", { timeout: 10000 });
+  } catch (error) {
+    console.error(await page.evaluate(() => ({ note: document.querySelector("#range-note")?.textContent, status: document.querySelector("#action-status")?.textContent, slider: document.querySelector("#word-limit")?.outerHTML })));
+    console.error(errors);
+    throw error;
   }
-  const pdfName = files.find((file) => file.endsWith(".pdf"));
-  assert.equal(pdfName, "Unit_9_Multiple_Choice.pdf");
-  const pdf = await fs.readFile(path.join(downloads, pdfName));
-  assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
-  assert.ok(pdf.length > 10000);
 
-  console.log(JSON.stringify(layouts, null, 2));
-  console.log(`Offline single-file E2E passed. PDF: ${pdf.length} bytes.`);
+  assert.equal(await page.$eval("#page-range", (node) => node.selectedOptions[0].textContent.includes("47–48")), true);
+  assert.equal(await page.$eval("#limit-max", (node) => node.textContent), "5 доступно");
+  assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 5);
+  assert.deepEqual(errors, []);
+  await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-1440.png", fullPage: false });
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-390.png", fullPage: false });
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+
+  await page.click("#practice-open");
+  assert.equal(await page.$eval("#practice-panel", (node) => node.hidden), false);
+  await page.click('[data-close="practice-panel"]');
+  await page.click("#admin-open");
+  await page.type("#admin-password", "test-password");
+  await Promise.all([page.click('#login-form button[type="submit"]'), page.waitForFunction(() => !document.querySelector("#import-workspace")?.hidden)]);
+  assert.equal(await page.$eval("#import-workspace", (node) => node.hidden), false);
+
+  await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-admin-1440.png", fullPage: false });
+  console.log("Vocabulary Studio E2E passed.");
 } finally {
-  await browser.close();
-  await fs.rm(downloads, { recursive: true, force: true });
+  if (browser) await browser.close();
+  if (process.platform === "win32") {
+    try { execFileSync("taskkill.exe", ["/pid", String(server.pid), "/t", "/f"], { stdio: "ignore" }); } catch { /* Already stopped. */ }
+  } else server.kill("SIGTERM");
 }

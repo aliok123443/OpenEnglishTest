@@ -1,15 +1,20 @@
 {
-  "name": "unit-9-vocabulary-quiz",
-  "version": "1.0.0",
+  "name": "vocabulary-studio",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build-single-html.mjs",
-    "test": "node --test tests/quiz.test.mjs",
+    "dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "db:local": "wrangler d1 migrations apply vocabulary-db --local",
+    "db:remote": "wrangler d1 migrations apply vocabulary-db --remote",
+    "test": "node --test tests/*.test.mjs",
     "test:e2e": "node tests/e2e-single-html.mjs"
   },
   "devDependencies": {
     "pdfmake": "0.2.10",
-    "puppeteer-core": "25.19.0"
+    "puppeteer-core": "25.19.0",
+    "wrangler": "^4.54.0"
   }
 }

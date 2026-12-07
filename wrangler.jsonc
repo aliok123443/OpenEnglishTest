@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vocabulary-studio",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-07",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "vocabulary-db",
+      "database_id": "c7ec1548-85e3-4611-9379-9dc584452b5f",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "GEMINI_MODEL": "gemini-3.5-flash-lite"
+  },
+  "secrets": {
+    "required": ["ADMIN_PASSWORD", "SESSION_SECRET", "GEMINI_API_KEY"]
+  }
+}

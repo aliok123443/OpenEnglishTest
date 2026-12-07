@@ -1,19 +1,65 @@
-# Unit 9 Vocabulary Test
+# Vocabulary Studio
 
-A static, paper-first vocabulary test generator delivered as one completely standalone file: `dist/index.html`. It opens directly without a server or internet connection because the CSS, JavaScript, PDF engine and PDF fonts are embedded.
+Vocabulary Studio turns a trilingual textbook word bank into printable test sheets and browser-based student practice. Teachers select a saved page range, choose a word limit, and print or download an A4 worksheet. Administrators can upload textbook photos, review Gemini's English–Russian–Kazakh extraction, and save approved entries to Cloudflare D1.
 
-The **Shuffle words** button randomizes all 41 questions, renumbers the new order from 1 to 41, and rebuilds the A–D answer positions before printing or PDF export.
+## Architecture
 
-The worksheet scale control changes the real print and PDF density from 75% to 115%. Every page is measured automatically in one and two-column layouts, then uses whichever fits more complete questions without clipping.
+- Cloudflare Worker serves the API and static application.
+- Cloudflare D1 stores words and ready-made page ranges.
+- Gemini reads page photographs and returns structured vocabulary drafts.
+- Admin sessions use an HMAC-signed, HttpOnly, Secure, SameSite=Strict cookie.
+- PDFMake remains embedded in the single built HTML file, so PDF generation runs in the browser.
 
-## GitHub Pages
+## Local development
 
-1. Create a GitHub repository and push this project to its `main` branch.
-2. In the repository settings, open **Pages** and set **Source** to **GitHub Actions**.
-3. The included workflow publishes the `dist` directory automatically after each push.
+```bash
+npm install
+npm run build
+npm run db:local
+npm run dev
+```
 
-No build command is required. All website asset paths are relative, so project-site URLs such as `username.github.io/repository-name/` work correctly.
+Create a gitignored `.dev.vars` file for local admin/import testing:
 
-## Local check
+```dotenv
+ADMIN_PASSWORD="local-password"
+SESSION_SECRET="a-long-random-local-secret"
+GEMINI_API_KEY="your-google-ai-studio-key"
+```
 
-Run `npm test` to verify the 41-word source, multiple-choice rules, pagination and shuffle numbering.
+## Cloudflare setup
+
+The committed `wrangler.jsonc` binds the Worker to the production D1 database. Required Cloudflare secrets:
+
+- `ADMIN_PASSWORD`
+- `SESSION_SECRET`
+- `GEMINI_API_KEY`
+
+The non-secret `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite` and can be changed to another compatible model without changing application code.
+
+```bash
+npm run db:remote
+npm run deploy
+```
+
+Never commit `.dev.vars`, `.env`, API keys, passwords, or session secrets.
+
+## Tests
+
+```bash
+npm test
+npm run test:e2e
+```
+
+The browser test applies migrations to a local D1 database, inserts fixture words for pages 47–48, starts Wrangler, and verifies the generator, responsive layout, Practice Centre, and admin login.
+
+## API
+
+- `GET /api/ranges`
+- `GET /api/words?start=47&end=48&limit=20`
+- `POST /api/admin/login`
+- `GET /api/admin/session`
+- `POST /api/admin/extract`
+- `POST /api/admin/words`
+
+AI output is never written directly to D1. An administrator must review and explicitly save it.

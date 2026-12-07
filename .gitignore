@@ -1,4 +1,10 @@
 node_modules/
 .hallmark/
-.impeccable/
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/config.local.json
+.dev.vars*
+.env*
+.wrangler/
 *.log

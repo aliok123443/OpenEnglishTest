@@ -1,399 +1,233 @@
-import {
-  vocabulary,
-  buildMultipleChoice,
-  shuffle,
-  numberQuestions,
-  validateMultipleChoice,
-  validateVocabulary
-} from "./vocabulary.js";
-
+const $ = (selector, scope = document) => scope.querySelector(selector);
+const $$ = (selector, scope = document) => [...scope.querySelectorAll(selector)];
 const LETTERS = ["A", "B", "C", "D"];
-const PAPER = { width: 794, height: 1123 };
-const MODE_LABELS = { fill: "Fill in the blanks", choice: "A, B, C, D" };
-const PDF_COLORS = { ink: "#17212b", muted: "#586776" };
+const state = { ranges: [], words: [], selected: [], mode: "fill", practice: [], practiceIndex: 0, practiceScore: 0 };
 
-const elements = {
-  form: document.querySelector("#quiz-settings"),
-  name: document.querySelector("#student-name"),
-  group: document.querySelector("#student-group"),
-  scale: document.querySelector("#worksheet-scale"),
-  scaleOutput: document.querySelector("#scale-output"),
-  layoutSummary: document.querySelector("#layout-summary"),
-  preview: document.querySelector("#preview"),
-  shuffle: document.querySelector("#shuffle-button"),
-  print: document.querySelector("#print-button"),
-  pdf: document.querySelector("#pdf-button"),
-  pageSummary: document.querySelector("#page-summary"),
-  actionStatus: document.querySelector("#action-status"),
-  modeSummary: document.querySelector("#mode-summary")
-};
-
-const state = { mode: "fill", scale: 100, order: shuffle(vocabulary), choices: [], pages: [] };
-state.choices = buildMultipleChoice(state.order);
-
-const measureHost = document.createElement("div");
-measureHost.className = "measure-host";
-measureHost.setAttribute("aria-hidden", "true");
-document.body.append(measureHost);
-
-function node(tag, className, text) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
 }
 
-function valueOrBlank(value) {
-  return value.trim() || "\u00a0";
+async function requestJson(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос.");
+  return data;
 }
 
-function getQuestions() {
-  return numberQuestions(state.mode === "choice" ? state.choices : state.order);
-}
+function shuffled(items) { return shuffle(items); }
+function currentRange(select = $("#page-range")) { return state.ranges[Number(select.value)] || null; }
 
-function createStudentLine(label, value) {
-  const line = node("div", "student-line");
-  line.append(node("span", "student-line-label", `${label}:`));
-  line.append(node("span", "student-line-value", valueOrBlank(value)));
-  return line;
-}
-
-function createSheetHeader(pageIndex, pageCount) {
-  const header = node("header", "sheet-header");
-  const titleRow = node("div", "sheet-title-row");
-  titleRow.append(node("h3", "sheet-title", "Unit 9 — Vocabulary Test"));
-  titleRow.append(node("span", "sheet-page-number", `Page ${pageIndex + 1} of ${pageCount}`));
-  const studentLines = node("div", "student-lines");
-  studentLines.append(
-    createStudentLine("Name", elements.name.value),
-    createStudentLine("Group", elements.group.value),
-    createStudentLine("Date", "")
-  );
-  header.append(titleRow, studentLines);
-  return header;
-}
-
-function createFillQuestion(question) {
-  const item = node("li", "question");
-  const translationRow = node("div", "translation-row");
-  translationRow.append(node("span", "question-number", `${question.number}.`));
-  translationRow.append(node("span", "translation", `${question.ru} / ${question.kk}`));
-  const answerLine = node("div", "answer-line");
-  answerLine.append(node("span", "answer-label", "English:"));
-  answerLine.append(node("span", "answer-rule", "\u00a0"));
-  item.append(translationRow, answerLine);
-  return item;
-}
-
-function createChoiceQuestion(question) {
-  const item = node("li", "question");
-  const translationRow = node("div", "translation-row");
-  translationRow.append(node("span", "question-number", `${question.number}.`));
-  translationRow.append(node("span", "translation", `${question.ru} / ${question.kk}`));
-  const options = node("div", "option-grid");
-  question.options.forEach((option, index) => {
-    const optionRow = node("div", "option");
-    optionRow.append(node("span", "option-marker", `○ ${LETTERS[index]})`));
-    optionRow.append(node("span", "option-text", option.text));
-    options.append(optionRow);
-  });
-  item.append(translationRow, options);
-  return item;
-}
-
-function createQuestionList(questions, columns) {
-  const list = node("ol", columns === 2 ? "question-list question-list--two" : "question-list");
-  questions.forEach((question) => list.append(state.mode === "fill" ? createFillQuestion(question) : createChoiceQuestion(question)));
-  return list;
-}
-
-function createSheetElement(page, pageIndex, pageCount) {
-  const sheet = node("article", "sheet");
-  sheet.style.setProperty("--content-scale", String(state.scale / 100));
-  sheet.setAttribute("aria-label", `Worksheet page ${pageIndex + 1} of ${pageCount}`);
-  sheet.dataset.columns = String(page.columns);
-  sheet.append(
-    createSheetHeader(pageIndex, pageCount),
-    createQuestionList(page.items, page.columns),
-    node("footer", "page-credit", "by aliok123443")
-  );
-  return sheet;
-}
-
-function fitsOnSheet(questions, columns) {
-  const sheet = createSheetElement({ items: questions, columns }, 0, 9);
-  measureHost.replaceChildren(sheet);
-  const listBottom = sheet.querySelector(".question-list").getBoundingClientRect().bottom;
-  const footerTop = sheet.querySelector(".page-credit").getBoundingClientRect().top;
-  const fits = listBottom <= footerTop - 10 && sheet.scrollHeight <= PAPER.height + 1;
-  measureHost.replaceChildren();
-  return fits;
-}
-
-function maximumFittingCount(questions, start, columns) {
-  let low = 1;
-  let high = questions.length - start;
-  let best = 1;
-
-  while (low <= high) {
-    const middle = Math.floor((low + high) / 2);
-    const candidate = questions.slice(start, start + middle);
-    if (fitsOnSheet(candidate, columns)) {
-      best = middle;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
+function populateRanges() {
+  const options = state.ranges.map((range, index) => `<option value="${index}">${range.pageStart}–${range.pageEnd} · ${range.wordCount} слов</option>`).join("");
+  for (const select of [$("#page-range"), $("#practice-range")]) {
+    select.innerHTML = options || "<option>Пока нет слов</option>";
+    select.disabled = !state.ranges.length;
   }
-  return best;
 }
 
-function buildAdaptivePages(questions) {
+async function loadRanges() {
+  try {
+    const data = await requestJson("/api/ranges");
+    state.ranges = data.ranges || [];
+    populateRanges();
+    if (state.ranges.length) await loadWords();
+    else {
+      $("#range-note").textContent = "База пуста — добавьте слова через админ-панель";
+      $("#action-status").textContent = "Нет доступных слов";
+    }
+  } catch {
+    $("#range-note").textContent = "Не удалось подключиться к базе";
+    $("#action-status").textContent = "Откройте Cloudflare-версию приложения";
+  }
+}
+
+async function loadWords() {
+  const range = currentRange();
+  if (!range) return;
+  $("#action-status").textContent = "Загружаем слова…";
+  try {
+    const data = await requestJson(`/api/words?start=${range.pageStart}&end=${range.pageEnd}&limit=200`);
+    state.words = data.words || [];
+    const slider = $("#word-limit");
+    slider.min = state.words.length ? "1" : "0";
+    slider.max = String(state.words.length);
+    slider.value = String(Math.min(20, state.words.length));
+    slider.disabled = !state.words.length;
+    $("#limit-max").textContent = `${state.words.length} доступно`;
+    $("#range-note").textContent = `Страницы ${range.pageStart}–${range.pageEnd}`;
+    updateSelection();
+  } catch (error) { $("#action-status").textContent = error.message; }
+}
+
+function updateSelection(randomize = false) {
+  const limit = Number($("#word-limit").value);
+  state.selected = (randomize ? shuffled(state.words) : state.words).slice(0, limit);
+  $("#limit-output").textContent = String(limit);
+  for (const button of [$("#shuffle-button"), $("#print-button"), $("#pdf-button")]) button.disabled = !limit;
+  renderSheets();
+}
+
+function optionsFor(word, pool = state.words) {
+  const distractors = shuffled(pool.filter((item) => item.id !== word.id && item.en.toLocaleLowerCase() !== word.en.toLocaleLowerCase())).slice(0, 3);
+  return shuffled([word, ...distractors]);
+}
+
+function questionMarkup(word, index) {
+  const prompt = `<div class="translation-row"><b>${index + 1}.</b><span>${escapeHtml(word.ru)} / ${escapeHtml(word.kk)}</span></div>`;
+  if (state.mode === "fill") return `<li class="question">${prompt}<div class="answer-line"><span>English:</span><i></i></div></li>`;
+  const options = optionsFor(word);
+  return `<li class="question">${prompt}<div class="option-grid">${options.map((option, optionIndex) => `<span class="option">○ ${LETTERS[optionIndex]}) ${escapeHtml(option.en)}</span>`).join("")}</div></li>`;
+}
+
+function renderSheets() {
+  if (!state.selected.length) {
+    $("#preview").innerHTML = `<div class="empty-preview"><span>47—48</span><p>Здесь появится готовый тест-лист</p></div>`;
+    $("#preview-summary").textContent = "Сначала выберите страницы";
+    $("#page-summary").textContent = "0 страниц";
+    return;
+  }
+  const range = currentRange();
+  const perPage = state.mode === "choice" ? 12 : 18;
   const pages = [];
-  let start = 0;
-
-  while (start < questions.length) {
-    const oneColumnCount = maximumFittingCount(questions, start, 1);
-    const twoColumnCount = maximumFittingCount(questions, start, 2);
-    const columns = twoColumnCount > oneColumnCount ? 2 : 1;
-    const count = columns === 2 ? twoColumnCount : oneColumnCount;
-    const selected = questions.slice(start, start + count);
-
-    pages.push({ items: selected, columns });
-    start += selected.length;
-  }
-  return pages;
-}
-
-function fitPreviewSheets() {
-  const available = Math.min(elements.preview.clientWidth, PAPER.width);
-  if (!available) return;
-  const fit = available / PAPER.width;
-  elements.preview.querySelectorAll(".sheet-frame").forEach((frame) => {
-    const sheet = frame.querySelector(".sheet");
-    frame.style.width = `${PAPER.width * fit}px`;
-    frame.style.height = `${PAPER.height * fit}px`;
-    sheet.style.transform = `scale(${fit})`;
-  });
-}
-
-function describeLayout(pages) {
-  const twoColumnPages = pages.filter((page) => page.columns === 2).length;
-  if (twoColumnPages === 0) return "Auto layout: one column";
-  if (twoColumnPages === pages.length) return "Auto layout: two columns";
-  return `Auto layout: two columns on ${twoColumnPages} page${twoColumnPages === 1 ? "" : "s"}`;
-}
-
-function renderPreview(message = "Ready to print") {
-  const questions = getQuestions();
-  const pages = buildAdaptivePages(questions);
-  const fragment = document.createDocumentFragment();
-
-  pages.forEach((page, pageIndex) => {
-    const frame = node("div", "sheet-frame");
-    frame.append(createSheetElement(page, pageIndex, pages.length));
-    fragment.append(frame);
-  });
-
-  state.pages = pages;
-  elements.preview.replaceChildren(fragment);
-  elements.pageSummary.textContent = `${pages.length} pages, ${questions.length} questions`;
-  elements.modeSummary.textContent = `${MODE_LABELS[state.mode]}, ${state.scale}%`;
-  elements.scaleOutput.textContent = `${state.scale}%`;
-  elements.layoutSummary.textContent = describeLayout(pages);
-  elements.actionStatus.textContent = message;
-  requestAnimationFrame(fitPreviewSheets);
-}
-
-function setMode(mode) {
-  state.mode = mode;
-  if (mode === "choice") {
-    state.choices = buildMultipleChoice(state.order);
-    if (!validateMultipleChoice(state.choices)) throw new Error("Multiple-choice validation failed.");
-  }
-  renderPreview();
-}
-
-function shuffleWords() {
-  const previous = state.order.map((entry) => entry.id).join(",");
-  let nextOrder = state.order;
-  let attempts = 0;
-  do {
-    nextOrder = shuffle(vocabulary);
-    attempts += 1;
-  } while (nextOrder.map((entry) => entry.id).join(",") === previous && attempts < 5);
-  state.order = nextOrder;
-  state.choices = buildMultipleChoice(state.order);
-  if (!validateMultipleChoice(state.choices)) throw new Error("Multiple-choice validation failed after shuffle.");
-  renderPreview("Words shuffled and renumbered");
-}
-
-function pdfStudentLine(label, value, width) {
-  return {
-    width,
-    columns: [
-      { text: `${label}:`, width: "auto", margin: [0, 0, 5, 0] },
-      { text: valueOrBlank(value), width: "*", decoration: "underline", decorationStyle: "solid" }
-    ]
-  };
-}
-
-function pdfHeader(pageIndex, pageCount, factor) {
-  return [
-    {
-      columns: [
-        { text: "Unit 9 — Vocabulary Test", fontSize: 17 * factor, bold: true, lineHeight: 1.05 },
-        { text: `Page ${pageIndex + 1} of ${pageCount}`, fontSize: 8.5 * factor, color: PDF_COLORS.muted, margin: [12, 5, 0, 0], width: "auto" }
-      ]
-    },
-    {
-      columns: [
-        pdfStudentLine("Name", elements.name.value, "48%"),
-        pdfStudentLine("Group", elements.group.value, "25%"),
-        pdfStudentLine("Date", "", "27%")
-      ],
-      columnGap: 14,
-      margin: [0, 11 * factor, 0, 7 * factor]
-    },
-    { canvas: [{ type: "line", x1: 0, y1: 0, x2: 511, y2: 0, lineWidth: 1.4, lineColor: PDF_COLORS.ink }], margin: [0, 0, 0, 10 * factor] }
-  ];
-}
-
-function pdfFillQuestion(question, compact, factor) {
-  return {
-    unbreakable: true,
-    stack: [
-      { text: [{ text: `${question.number}. `, bold: true }, `${question.ru} / ${question.kk}`], fontSize: 9.5 * factor, lineHeight: 1.2 },
-      {
-        columns: [
-          { text: "English:", width: "auto", margin: [compact ? 9 : 18, 3 * factor, 6, 0] },
-          { text: " ", width: "*", decoration: "underline", decorationStyle: "solid", margin: [0, 3 * factor, 0, 0] }
-        ]
-      }
-    ],
-    margin: [0, 0, 0, (compact ? 7 : 10) * factor]
-  };
-}
-
-function pdfChoiceQuestion(question, compact, factor) {
-  const optionCells = question.options.map((option, index) => ({
-    text: `○ ${LETTERS[index]})  ${option.text}`,
-    fontSize: 9 * factor,
-    margin: [0, 2 * factor, 6, 2 * factor]
-  }));
-  const body = [[optionCells[0], optionCells[1]], [optionCells[2], optionCells[3]]];
-  return {
-    unbreakable: true,
-    stack: [
-      { text: [{ text: `${question.number}. `, bold: true }, `${question.ru} / ${question.kk}`], fontSize: 9.5 * factor, lineHeight: 1.2 },
-      { table: { widths: ["50%", "50%"], body }, layout: "noBorders", margin: [compact ? 7 : 18, 2 * factor, 0, 0] }
-    ],
-    margin: [0, 0, 0, (compact ? 6 : 9) * factor]
-  };
-}
-
-function pdfQuestion(question, compact, factor) {
-  return state.mode === "fill" ? pdfFillQuestion(question, compact, factor) : pdfChoiceQuestion(question, compact, factor);
-}
-
-function pdfPageBody(page, factor) {
-  if (page.columns === 1) return page.items.map((question) => pdfQuestion(question, false, factor));
-  const middle = Math.ceil(page.items.length / 2);
-  return [{
-    columns: [
-      { width: "*", stack: page.items.slice(0, middle).map((question) => pdfQuestion(question, true, factor)) },
-      { width: "*", stack: page.items.slice(middle).map((question) => pdfQuestion(question, true, factor)) }
-    ],
-    columnGap: 18
-  }];
-}
-
-function createPdfDefinition() {
-  const factor = state.scale / 100;
-  const pages = state.pages.length ? state.pages : buildAdaptivePages(getQuestions());
-  const content = [];
-  pages.forEach((page, pageIndex) => {
-    content.push(...pdfHeader(pageIndex, pages.length, factor));
-    content.push(...pdfPageBody(page, factor));
-    if (pageIndex < pages.length - 1) content.push({ text: "", pageBreak: "after" });
-  });
-  return {
-    pageSize: "A4",
-    pageMargins: [42, 38, 42, 42],
-    defaultStyle: { font: "Roboto", fontSize: 9.5 * factor, color: PDF_COLORS.ink, lineHeight: 1.18 },
-    content,
-    footer: () => ({ text: "by aliok123443", alignment: "left", margin: [42, 12, 0, 0], fontSize: 7, color: PDF_COLORS.muted }),
-    info: {
-      title: `Unit 9 — Vocabulary Test (${MODE_LABELS[state.mode]})`,
-      author: "aliok123443",
-      subject: `Printable vocabulary worksheet at ${state.scale}% scale`
-    }
-  };
-}
-
-function setPdfBusy(isBusy, message) {
-  elements.pdf.disabled = isBusy;
-  elements.pdf.setAttribute("aria-busy", String(isBusy));
-  elements.pdf.textContent = isBusy ? "Preparing PDF…" : "Download PDF";
-  elements.actionStatus.textContent = message;
+  for (let index = 0; index < state.selected.length; index += perPage) pages.push(state.selected.slice(index, index + perPage));
+  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet"><header class="sheet-header"><div><h3>Vocabulary Test</h3><span>Pages ${range.pageStart}–${range.pageEnd}</span></div><span>${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol><footer>by aliok123443</footer></article></div>`).join("");
+  $("#preview-summary").textContent = `${state.selected.length} слов · ${state.mode === "fill" ? "вписать ответ" : "выбрать ответ"}`;
+  $("#page-summary").textContent = `${pages.length} ${pages.length === 1 ? "страница" : "страницы"}`;
+  $("#action-status").textContent = "Тест-лист готов";
 }
 
 function downloadPdf() {
-  if (!window.pdfMake) {
-    elements.actionStatus.textContent = "PDF tools are unavailable. Reload this file and try again.";
+  if (!window.pdfMake || !state.selected.length) return;
+  const range = currentRange();
+  const content = [
+    { text: "Vocabulary Test", style: "title" },
+    { text: `Pages ${range.pageStart}–${range.pageEnd}  ·  ${state.selected.length} words`, color: "#53616b", margin: [0, 0, 0, 14] }
+  ];
+  state.selected.forEach((word, index) => {
+    content.push({ text: [{ text: `${index + 1}.  `, bold: true }, `${word.ru} / ${word.kk}`], margin: [0, 0, 0, 4] });
+    if (state.mode === "fill") content.push({ text: "English: __________________________________", margin: [18, 0, 0, 10] });
+    else content.push({ text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("     "), margin: [18, 0, 0, 10] });
+  });
+  window.pdfMake.createPdf({
+    pageSize: "A4", pageMargins: [44, 42, 44, 42], defaultStyle: { font: "Roboto", fontSize: 10 },
+    styles: { title: { fontSize: 20, bold: true, margin: [0, 0, 0, 4] } }, content,
+    footer: { text: "by aliok123443", margin: [44, 8], fontSize: 8, color: "#53616b" }
+  }).download(`Vocabulary_${range.pageStart}-${range.pageEnd}.pdf`);
+}
+
+function openPanel(id) {
+  const panel = $(`#${id}`);
+  panel.hidden = false;
+  document.body.classList.add("panel-open");
+  panel.querySelector("button, input, select")?.focus();
+}
+function closePanel(panel) { panel.hidden = true; document.body.classList.remove("panel-open"); }
+
+async function beginPractice() {
+  const range = currentRange($("#practice-range"));
+  if (!range) return;
+  try {
+    const data = await requestJson(`/api/words?start=${range.pageStart}&end=${range.pageEnd}&limit=100`);
+    state.practice = shuffled(data.words || []);
+    state.practiceIndex = 0;
+    state.practiceScore = 0;
+    showPracticeQuestion();
+  } catch (error) { $("#practice-stage").innerHTML = `<p>${escapeHtml(error.message)}</p>`; }
+}
+
+function showPracticeQuestion() {
+  const stage = $("#practice-stage");
+  const word = state.practice[state.practiceIndex];
+  if (!word) {
+    stage.innerHTML = `<div class="practice-result"><b>${state.practiceScore} / ${state.practice.length}</b><h3>Тренировка завершена</h3><button class="button button-primary" id="practice-again">Ещё раз</button></div>`;
+    $("#practice-again").onclick = beginPractice;
     return;
   }
-  setPdfBusy(true, "Preparing selectable PDF text");
-  const filename = state.mode === "fill" ? "Unit_9_Fill_in_the_Blanks.pdf" : "Unit_9_Multiple_Choice.pdf";
-  try {
-    window.pdfMake.fonts = {
-      Roboto: {
-        normal: "Roboto-Regular.ttf",
-        bold: "Roboto-Medium.ttf",
-        italics: "Roboto-Italic.ttf",
-        bolditalics: "Roboto-MediumItalic.ttf"
-      }
+  const options = optionsFor(word, state.practice);
+  stage.innerHTML = `<div class="practice-progress"><span>${state.practiceIndex + 1} из ${state.practice.length}</span><span>${state.practiceScore} верно</span></div><div class="practice-card"><p>${escapeHtml(word.ru)} / ${escapeHtml(word.kk)}</p><h3>Какое слово подходит?</h3><div class="practice-options">${options.map((item) => `<button type="button" data-correct="${item.id === word.id}">${escapeHtml(item.en)}</button>`).join("")}</div><p class="practice-feedback" role="status"></p></div>`;
+  $$(".practice-options button", stage).forEach((button) => {
+    button.onclick = () => {
+      const correct = button.dataset.correct === "true";
+      if (correct) state.practiceScore += 1;
+      $$(".practice-options button", stage).forEach((item) => { item.disabled = true; if (item.dataset.correct === "true") item.classList.add("is-correct"); });
+      if (!correct) button.classList.add("is-wrong");
+      $(".practice-feedback", stage).textContent = correct ? "Верно!" : `Правильный ответ: ${word.en}`;
+      setTimeout(() => { state.practiceIndex += 1; showPracticeQuestion(); }, 900);
     };
-    window.pdfMake.createPdf(createPdfDefinition()).getBlob((blob) => {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setPdfBusy(false, "PDF downloaded");
+  });
+}
+
+async function checkAdminSession() {
+  try { const data = await requestJson("/api/admin/session"); if (data.authenticated) showImporter(); } catch { /* Login stays visible. */ }
+}
+function showImporter() { $("#login-form").hidden = true; $("#import-workspace").hidden = false; }
+
+function renderReview(words) {
+  $("#review-rows").innerHTML = words.map((word) => `<tr><td><input data-key="english" value="${escapeHtml(word.english)}" aria-label="English"></td><td><input data-key="russian" value="${escapeHtml(word.russian)}" aria-label="Русский"></td><td><input data-key="kazakh" value="${escapeHtml(word.kazakh)}" aria-label="Қазақша"></td><td><div class="page-cell"><input data-key="pageStart" type="number" min="1" value="${Number(word.pageStart)}" aria-label="Первая страница"><span>–</span><input data-key="pageEnd" type="number" min="1" value="${Number(word.pageEnd)}" aria-label="Последняя страница"></div></td><td><button class="remove-row" type="button" aria-label="Удалить строку">×</button></td></tr>`).join("");
+  $$(".remove-row").forEach((button) => { button.onclick = () => button.closest("tr").remove(); });
+  $("#review-area").hidden = false;
+}
+
+function collectReview() {
+  return $$("#review-rows tr").map((row) => Object.fromEntries($$("input", row).map((input) => [input.dataset.key, input.type === "number" ? Number(input.value) : input.value.trim()])));
+}
+
+$("#page-range").addEventListener("change", loadWords);
+$("#word-limit").addEventListener("input", () => updateSelection());
+$("#quiz-settings").addEventListener("change", (event) => { if (event.target.name === "mode") { state.mode = event.target.value; renderSheets(); } });
+$("#shuffle-button").addEventListener("click", () => updateSelection(true));
+$("#print-button").addEventListener("click", () => window.print());
+$("#pdf-button").addEventListener("click", downloadPdf);
+$("#practice-open").addEventListener("click", () => openPanel("practice-panel"));
+$("#admin-open").addEventListener("click", () => { openPanel("admin-panel"); checkAdminSession(); });
+$$('[data-close]').forEach((button) => button.addEventListener("click", () => closePanel(button.closest(".panel"))));
+$("#practice-start").addEventListener("click", beginPractice);
+$("#page-images").addEventListener("change", (event) => { $("#file-summary").textContent = event.target.files.length ? `${event.target.files.length} фото выбрано` : "JPG, PNG или WebP · до 10 МБ"; });
+
+$("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = $("#login-status");
+  status.textContent = "Проверяем…";
+  try {
+    await requestJson("/api/admin/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: $("#admin-password").value }) });
+    $("#admin-password").value = "";
+    showImporter();
+  } catch (error) { status.textContent = error.message; }
+});
+
+$("#extract-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("#extract-button");
+  const status = $("#import-status");
+  button.disabled = true;
+  button.textContent = "Распознаём…";
+  status.textContent = "Gemini читает страницы и переводит слова.";
+  try {
+    const form = new FormData();
+    form.set("pageStart", $("#import-page-start").value);
+    form.set("pageEnd", $("#import-page-end").value);
+    for (const file of $("#page-images").files) form.append("images", file);
+    const data = await requestJson("/api/admin/extract", { method: "POST", body: form });
+    renderReview(data.words);
+    $("#model-label").textContent = data.model;
+    status.textContent = `Найдено ${data.words.length} слов. Проверьте таблицу.`;
+  } catch (error) { status.textContent = error.message; }
+  finally { button.disabled = false; button.textContent = "Распознать слова"; }
+});
+
+$("#save-words").addEventListener("click", async () => {
+  const button = $("#save-words");
+  button.disabled = true;
+  try {
+    const data = await requestJson("/api/admin/words", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ words: collectReview(), rangeStart: Number($("#import-page-start").value), rangeEnd: Number($("#import-page-end").value) })
     });
-  } catch (error) {
-    console.error(error);
-    setPdfBusy(false, "PDF generation failed. Reload the file and try again.");
-  }
-}
-
-let scheduledRender = 0;
-function scheduleScaleRender() {
-  state.scale = Number(elements.scale.value);
-  elements.scaleOutput.textContent = `${state.scale}%`;
-  elements.actionStatus.textContent = "Reflowing pages";
-  cancelAnimationFrame(scheduledRender);
-  scheduledRender = requestAnimationFrame(() => renderPreview(`Scale set to ${state.scale}%`));
-}
-
-elements.form.addEventListener("input", (event) => {
-  if (event.target.name === "mode") setMode(event.target.value);
-  else if (event.target.name !== "worksheetScale") renderPreview();
+    $("#import-status").textContent = `${data.saved} слов сохранено.`;
+    $("#review-area").hidden = true;
+    await loadRanges();
+  } catch (error) { $("#import-status").textContent = error.message; }
+  finally { button.disabled = false; }
 });
-elements.scale.addEventListener("input", scheduleScaleRender);
-elements.shuffle.addEventListener("click", shuffleWords);
-elements.print.addEventListener("click", () => {
-  elements.actionStatus.textContent = "Opening print dialog";
-  window.print();
-});
-elements.pdf.addEventListener("click", downloadPdf);
-window.addEventListener("afterprint", () => { elements.actionStatus.textContent = "Ready to print"; });
-if ("ResizeObserver" in window) new ResizeObserver(fitPreviewSheets).observe(elements.preview);
-else window.addEventListener("resize", fitPreviewSheets);
 
-if (!validateVocabulary(vocabulary) || !validateMultipleChoice(state.choices)) throw new Error("Vocabulary data validation failed.");
-renderPreview();
+loadRanges();
