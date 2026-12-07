@@ -4,7 +4,7 @@ Mode: Operate
 
 Audience: teachers preparing vocabulary worksheets, students practising, and the administrator maintaining the word bank.
 
-Task: select a known textbook page range, bound the word count to the available data, produce a printable sheet, or enter a dedicated practice/import workflow.
+Task: select a book and known textbook page range, bound the word count to the available data, tune scale and spacing density, produce a printable sheet, or enter a dedicated practice/import workflow.
 
 ## Direction contract
 
