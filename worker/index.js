@@ -24,6 +24,17 @@ function integer(value, minimum = 1, maximum = 5000) {
   return Number.isInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
 }
 
+export function normalizeExtractedWords(extracted, pageStart, pageEnd) {
+  if (!Array.isArray(extracted)) return [];
+  return extracted.map((word) => ({
+    english: cleanText(word.english), russian: cleanText(word.russian), kazakh: cleanText(word.kazakh),
+    pageStart: integer(word.pageStart) || pageStart, pageEnd: integer(word.pageEnd) || integer(word.pageStart) || pageEnd
+  })).filter((word) => (
+    word.english && /[A-Za-z]/.test(word.english) && !/[\u0400-\u04FF]/.test(word.english)
+    && word.russian && word.kazakh && word.pageStart >= pageStart && word.pageEnd <= pageEnd
+  ));
+}
+
 async function isAdmin(request, env) {
   return verifySession(readCookie(request, SESSION_COOKIE), env.SESSION_SECRET || "");
 }
@@ -83,42 +94,40 @@ async function extractWords(request, env) {
   }
 
   const imageParts = await Promise.all(images.map(async (file) => ({
-    inline_data: {
-      mime_type: file.type,
-      data: arrayBufferToBase64(await file.arrayBuffer())
-    }
+    type: "image_url",
+    image_url: { url: `data:${file.type};base64,${arrayBufferToBase64(await file.arrayBuffer())}` }
   })));
   const schema = {
-    type: "ARRAY",
+    type: "array",
     items: {
-      type: "OBJECT",
+      type: "object",
       properties: {
-        english: { type: "STRING" }, russian: { type: "STRING" }, kazakh: { type: "STRING" },
-        pageStart: { type: "INTEGER" }, pageEnd: { type: "INTEGER" }
+        english: { type: "string" }, russian: { type: "string" }, kazakh: { type: "string" },
+        pageStart: { type: "integer" }, pageEnd: { type: "integer" }
       },
       required: ["english", "russian", "kazakh", "pageStart", "pageEnd"]
     }
   };
-  const prompt = `Extract only explicit English vocabulary entries from these textbook page photos. Translate each into natural Russian and Kazakh. Pages are ${pageStart}-${pageEnd}. Associate every word with the page it appears on; when uncertain use the supplied full range. Do not invent words. Return unique entries.`;
-  const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }, ...imageParts] }],
-      generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature: 0.1 }
-    })
-  });
-  if (!response.ok) return json({ error: "Gemini не смог обработать изображения. Попробуйте ещё раз.", detail: await response.text() }, 502);
-  const data = await response.json();
-  const text = data.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
+  const prompt = `Read these textbook page photos. Extract only English vocabulary entries that are explicitly visible. Translate each entry into natural Russian and Kazakh. The uploaded range is pages ${pageStart}-${pageEnd}. Set the exact page when visible; otherwise use the supplied range. Do not invent words, sentences, headings, names, or page furniture. Remove duplicates. Return only the requested JSON array.`;
+  const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
+  let data;
+  try {
+    data = await env.AI.run(model, {
+      messages: [{ role: "user", content: [{ type: "text", text: prompt }, ...imageParts] }],
+      guided_json: schema,
+      temperature: 0.1,
+      max_tokens: 4096
+    });
+  } catch (error) {
+    console.error("Workers AI extraction failed", error);
+    return json({ error: "Cloudflare AI не смог прочитать изображение. Проверьте формат фото и повторите попытку." }, 502);
+  }
+  const text = typeof data?.response === "string" ? data.response : JSON.stringify(data?.response ?? data);
   let extracted;
-  try { extracted = JSON.parse(text || "[]"); } catch { return json({ error: "Gemini вернул ответ в неизвестном формате." }, 502); }
-  const words = extracted.map((word) => ({
-    english: cleanText(word.english), russian: cleanText(word.russian), kazakh: cleanText(word.kazakh),
-    pageStart: integer(word.pageStart) || pageStart, pageEnd: integer(word.pageEnd) || integer(word.pageStart) || pageEnd
-  })).filter((word) => word.english && word.russian && word.kazakh && word.pageStart >= pageStart && word.pageEnd <= pageEnd);
-  return json({ words, model });
+  try { extracted = JSON.parse(text || "[]"); } catch { return json({ error: "Cloudflare AI вернул ответ в неизвестном формате. Попробуйте более чёткое фото." }, 502); }
+  if (!Array.isArray(extracted)) return json({ error: "Cloudflare AI не нашёл список слов на изображении." }, 422);
+  const words = normalizeExtractedWords(extracted, pageStart, pageEnd);
+  return json({ words, model, provider: "Cloudflare Workers AI" });
 }
 
 async function saveWords(request, env) {

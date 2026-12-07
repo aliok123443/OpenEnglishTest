@@ -33,7 +33,7 @@ The product connects photo-based AI extraction, textbook page metadata, English�
 - Deployment may move from GitHub Pages to Cloudflare Pages/Workers.
 - Cloudflare D1 stores words and textbook page metadata.
 - Cloudflare R2 may temporarily hold uploaded images when needed by the import flow.
-- Gemini analyzes uploaded page images and proposes an English word, Russian translation, Kazakh translation, and source page number.
+- Cloudflare Workers AI analyzes uploaded page images and proposes an English word, Russian translation, Kazakh translation, and source page number.
 - The administrator password is never embedded in browser JavaScript. Authentication is performed server-side using a Cloudflare Secret and a secure session cookie.
 - Existing multiple-choice, fill-in, shuffle, print, PDF, and adaptive A4 pagination behavior should be preserved where applicable.
 - Exact textbook/course taxonomy beyond page ranges remains an open product decision.
@@ -47,7 +47,7 @@ The existing restrained, practical, print-oriented character and the `by aliok12
 - Existing standalone worksheet generator and A4 pagination implementation in `src/`.
 - Existing English–Russian–Kazakh Unit 9 vocabulary dataset in `src/vocabulary.js`.
 - Existing unit and end-to-end tests in `tests/`.
-- No real textbook photographs, Cloudflare account identifiers, Gemini API key, or production database are present in the repository.
+- No real textbook photographs are present in the repository; production Cloudflare resources are configured through bindings and secrets.
 
 ## Product Principles
 

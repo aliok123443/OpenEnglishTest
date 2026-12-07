@@ -201,7 +201,7 @@ $("#extract-form").addEventListener("submit", async (event) => {
   const status = $("#import-status");
   button.disabled = true;
   button.textContent = "Распознаём…";
-  status.textContent = "Gemini читает страницы и переводит слова.";
+  status.textContent = "Cloudflare AI читает страницы и переводит слова.";
   try {
     const form = new FormData();
     form.set("pageStart", $("#import-page-start").value);
@@ -209,7 +209,7 @@ $("#extract-form").addEventListener("submit", async (event) => {
     for (const file of $("#page-images").files) form.append("images", file);
     const data = await requestJson("/api/admin/extract", { method: "POST", body: form });
     renderReview(data.words);
-    $("#model-label").textContent = data.model;
+    $("#model-label").textContent = data.provider || data.model;
     status.textContent = `Найдено ${data.words.length} слов. Проверьте таблицу.`;
   } catch (error) { status.textContent = error.message; }
   finally { button.disabled = false; button.textContent = "Распознать слова"; }

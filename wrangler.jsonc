@@ -16,10 +16,13 @@
       "migrations_dir": "migrations"
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "vars": {
-    "GEMINI_MODEL": "gemini-3.5-flash-lite"
+    "AI_MODEL": "@cf/meta/llama-4-scout-17b-16e-instruct"
   },
   "secrets": {
-    "required": ["ADMIN_PASSWORD", "SESSION_SECRET", "GEMINI_API_KEY"]
+    "required": ["ADMIN_PASSWORD", "SESSION_SECRET"]
   }
 }

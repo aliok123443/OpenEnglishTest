@@ -355,7 +355,7 @@ td input { min-width: 145px; }
       </form>
       <div id="import-workspace" hidden>
         <form id="extract-form" class="extract-form">
-          <div class="import-heading"><div><h3>Новая подборка</h3><p>Загрузите до 8 чётких фотографий и проверьте результат.</p></div><span id="model-label">Gemini</span></div>
+          <div class="import-heading"><div><h3>Новая подборка</h3><p>Загрузите до 8 чётких фотографий и проверьте результат.</p></div><span id="model-label">Cloudflare AI</span></div>
           <div class="page-fields">
             <label>Первая страница<input id="import-page-start" type="number" min="1" required></label>
             <label>Последняя страница<input id="import-page-end" type="number" min="1" required></label>
@@ -683,7 +683,7 @@ $("#extract-form").addEventListener("submit", async (event) => {
   const status = $("#import-status");
   button.disabled = true;
   button.textContent = "Распознаём…";
-  status.textContent = "Gemini читает страницы и переводит слова.";
+  status.textContent = "Cloudflare AI читает страницы и переводит слова.";
   try {
     const form = new FormData();
     form.set("pageStart", $("#import-page-start").value);
@@ -691,7 +691,7 @@ $("#extract-form").addEventListener("submit", async (event) => {
     for (const file of $("#page-images").files) form.append("images", file);
     const data = await requestJson("/api/admin/extract", { method: "POST", body: form });
     renderReview(data.words);
-    $("#model-label").textContent = data.model;
+    $("#model-label").textContent = data.provider || data.model;
     status.textContent = `Найдено ${data.words.length} слов. Проверьте таблицу.`;
   } catch (error) { status.textContent = error.message; }
   finally { button.disabled = false; button.textContent = "Распознать слова"; }

@@ -94,7 +94,7 @@
       </form>
       <div id="import-workspace" hidden>
         <form id="extract-form" class="extract-form">
-          <div class="import-heading"><div><h3>Новая подборка</h3><p>Загрузите до 8 чётких фотографий и проверьте результат.</p></div><span id="model-label">Gemini</span></div>
+          <div class="import-heading"><div><h3>Новая подборка</h3><p>Загрузите до 8 чётких фотографий и проверьте результат.</p></div><span id="model-label">Cloudflare AI</span></div>
           <div class="page-fields">
             <label>Первая страница<input id="import-page-start" type="number" min="1" required></label>
             <label>Последняя страница<input id="import-page-end" type="number" min="1" required></label>
