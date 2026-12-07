@@ -57,14 +57,40 @@ async function login(request, env) {
   });
 }
 
-async function listRanges(env) {
+async function listBooks(env) {
+  const result = await env.DB.prepare(`
+    SELECT id, name, COUNT(DISTINCT r.page_start || ':' || r.page_end) AS rangeCount
+    FROM books b LEFT JOIN page_ranges r ON r.book_id = b.id
+    GROUP BY b.id, b.name ORDER BY b.name COLLATE NOCASE
+  `).all();
+  return json({ books: result.results });
+}
+
+async function createBook(request, env) {
+  if (!(await isAdmin(request, env))) return json({ error: "Сессия администратора истекла." }, 401);
+  const body = await request.json();
+  const name = cleanText(body.name, 80);
+  if (name.length < 2) return json({ error: "Название книги должно содержать хотя бы 2 символа." }, 400);
+  try {
+    const result = await env.DB.prepare("INSERT INTO books (name) VALUES (?) RETURNING id, name").bind(name).first();
+    return json({ book: result }, 201);
+  } catch (error) {
+    if (String(error).includes("UNIQUE")) return json({ error: "Книга с таким названием уже существует." }, 409);
+    throw error;
+  }
+}
+
+async function listRanges(request, env) {
+  const bookId = integer(new URL(request.url).searchParams.get("bookId"));
+  if (!bookId) return json({ error: "Выберите книгу." }, 400);
   const result = await env.DB.prepare(`
     SELECT r.page_start AS pageStart, r.page_end AS pageEnd, COUNT(w.id) AS wordCount
     FROM page_ranges r
-    LEFT JOIN words w ON w.page_start >= r.page_start AND w.page_end <= r.page_end
+    LEFT JOIN words w ON w.book_id = r.book_id AND w.page_start >= r.page_start AND w.page_end <= r.page_end
+    WHERE r.book_id = ?
     GROUP BY r.page_start, r.page_end HAVING COUNT(w.id) > 0
     ORDER BY r.page_start, r.page_end
-  `).all();
+  `).bind(bookId).all();
   return json({ ranges: result.results });
 }
 
@@ -72,12 +98,13 @@ async function listWords(request, env) {
   const url = new URL(request.url);
   const start = integer(url.searchParams.get("start"));
   const end = integer(url.searchParams.get("end"));
+  const bookId = integer(url.searchParams.get("bookId"));
   const limit = integer(url.searchParams.get("limit"), 1, 200) || 200;
-  if (!start || !end || end < start) return json({ error: "Выберите корректный диапазон страниц." }, 400);
+  if (!bookId || !start || !end || end < start) return json({ error: "Выберите книгу и корректный диапазон страниц." }, 400);
   const result = await env.DB.prepare(`
     SELECT id, english AS en, russian AS ru, kazakh AS kk, page_start AS pageStart, page_end AS pageEnd
-    FROM words WHERE page_start >= ? AND page_end <= ? ORDER BY page_start, english LIMIT ?
-  `).bind(start, end, limit).all();
+    FROM words WHERE book_id = ? AND page_start >= ? AND page_end <= ? ORDER BY page_start, english LIMIT ?
+  `).bind(bookId, start, end, limit).all();
   return json({ words: result.results });
 }
 
@@ -133,9 +160,10 @@ async function extractWords(request, env) {
 async function saveWords(request, env) {
   if (!(await isAdmin(request, env))) return json({ error: "Сессия администратора истекла." }, 401);
   const body = await request.json();
+  const bookId = integer(body.bookId);
   const rangeStart = integer(body.rangeStart);
   const rangeEnd = integer(body.rangeEnd);
-  if (!rangeStart || !rangeEnd || rangeEnd < rangeStart) return json({ error: "Некорректный диапазон подборки." }, 400);
+  if (!bookId || !rangeStart || !rangeEnd || rangeEnd < rangeStart) return json({ error: "Выберите книгу и корректный диапазон подборки." }, 400);
   if (!Array.isArray(body.words) || !body.words.length || body.words.length > 200) return json({ error: "Нет слов для сохранения." }, 400);
   const words = body.words.map((word) => ({
     english: cleanText(word.english), russian: cleanText(word.russian), kazakh: cleanText(word.kazakh),
@@ -145,25 +173,27 @@ async function saveWords(request, env) {
     return json({ error: "Проверьте пустые поля и номера страниц." }, 400);
   }
   const statements = [env.DB.prepare(`
-    INSERT INTO page_ranges (page_start, page_end) VALUES (?, ?)
-    ON CONFLICT(page_start, page_end) DO NOTHING
-  `).bind(rangeStart, rangeEnd), ...words.map((word) => env.DB.prepare(`
-    INSERT INTO words (english, russian, kazakh, page_start, page_end)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(english, page_start, page_end) DO UPDATE SET
+    INSERT INTO page_ranges (book_id, page_start, page_end) VALUES (?, ?, ?)
+    ON CONFLICT(book_id, page_start, page_end) DO NOTHING
+  `).bind(bookId, rangeStart, rangeEnd), ...words.map((word) => env.DB.prepare(`
+    INSERT INTO words (english, russian, kazakh, page_start, page_end, book_id)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(book_id, english, page_start, page_end) DO UPDATE SET
       russian = excluded.russian, kazakh = excluded.kazakh, updated_at = datetime('now')
-  `).bind(word.english, word.russian, word.kazakh, word.pageStart, word.pageEnd))];
+  `).bind(word.english, word.russian, word.kazakh, word.pageStart, word.pageEnd, bookId))];
   await env.DB.batch(statements);
   return json({ saved: words.length });
 }
 
 async function api(request, env) {
   const { pathname } = new URL(request.url);
-  if (pathname === "/api/ranges" && request.method === "GET") return listRanges(env);
+  if (pathname === "/api/books" && request.method === "GET") return listBooks(env);
+  if (pathname === "/api/ranges" && request.method === "GET") return listRanges(request, env);
   if (pathname === "/api/words" && request.method === "GET") return listWords(request, env);
   if (pathname === "/api/admin/login" && request.method === "POST") return login(request, env);
   if (pathname === "/api/admin/session" && request.method === "GET") return json({ authenticated: await isAdmin(request, env) });
   if (pathname === "/api/admin/extract" && request.method === "POST") return extractWords(request, env);
+  if (pathname === "/api/admin/books" && request.method === "POST") return createBook(request, env);
   if (pathname === "/api/admin/words" && request.method === "POST") return saveWords(request, env);
   return json({ error: "Маршрут не найден." }, 404);
 }

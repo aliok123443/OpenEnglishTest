@@ -19,10 +19,10 @@ The desktop generator is a sticky 300–370px control column beside a dominant A
 ## Components
 
 - Header: Practice Centre at upper left, centered wordmark on desktop, compact 42px admin shield at upper right.
-- Settings: page-range select, bounded word-count range, two task-format choices, shuffle, print, and PDF actions.
+- Settings: book and page-range selects, bounded word-count range, two task-format choices, 75–115% worksheet scale, Compact spaces, shuffle, print, and PDF actions.
 - Sheet: true A4 proportion, restrained header, student lines, numbered questions, and persistent author credit.
 - Practice: one question at a time with immediate correct/incorrect feedback and a final score.
-- Import: page range, multi-image dropzone, AI status, editable review table, explicit save action.
+- Import: book selection and creation, page range, multi-image dropzone, AI status, editable review table, explicit save action.
 
 ## Interaction and accessibility
 

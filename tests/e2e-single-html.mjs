@@ -44,9 +44,16 @@ try {
   }
 
   assert.equal(await page.$eval("#page-range", (node) => node.selectedOptions[0].textContent.includes("47–48")), true);
+  assert.equal(await page.$eval("#book-select", (node) => node.selectedOptions[0].textContent), "Open English");
   assert.equal(await page.$eval("#limit-max", (node) => node.textContent), "5 доступно");
   assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 5);
   assert.deepEqual(errors, []);
+  await page.$eval("#worksheet-scale", (node) => { node.value = "75"; node.dispatchEvent(new Event("input", { bubbles: true })); });
+  assert.equal(await page.$eval("#scale-output", (node) => node.textContent), "75%");
+  await page.click("#compact-spaces");
+  assert.equal(await page.$eval("#preview-summary", (node) => node.textContent.includes("обычные интервалы")), true);
+  await page.click("#compact-spaces");
+  await page.$eval("#worksheet-scale", (node) => { node.value = "100"; node.dispatchEvent(new Event("input", { bubbles: true })); });
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-1440.png", fullPage: false });
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
@@ -60,6 +67,11 @@ try {
   await page.type("#admin-password", "test-password");
   await Promise.all([page.click('#login-form button[type="submit"]'), page.waitForFunction(() => !document.querySelector("#import-workspace")?.hidden)]);
   assert.equal(await page.$eval("#import-workspace", (node) => node.hidden), false);
+  const addedBook = `Focus ${Date.now()}`;
+  await page.type("#new-book-name", addedBook);
+  await page.click("#add-book");
+  await page.waitForFunction((name) => [...document.querySelectorAll("#admin-book option")].some((option) => option.textContent === name), {}, addedBook);
+  assert.equal(await page.$eval("#admin-book", (node) => node.selectedOptions[0].textContent), addedBook);
 
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-admin-1440.png", fullPage: false });
   console.log("Vocabulary Studio E2E passed.");

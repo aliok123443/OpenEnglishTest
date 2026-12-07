@@ -1,7 +1,10 @@
 const $ = (selector, scope = document) => scope.querySelector(selector);
 const $$ = (selector, scope = document) => [...scope.querySelectorAll(selector)];
 const LETTERS = ["A", "B", "C", "D"];
-const state = { ranges: [], words: [], selected: [], mode: "fill", practice: [], practiceIndex: 0, practiceScore: 0 };
+const state = {
+  books: [], ranges: [], practiceRanges: [], words: [], selected: [], mode: "fill",
+  scale: 100, compact: true, practice: [], practiceIndex: 0, practiceScore: 0
+};
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
@@ -15,38 +18,64 @@ async function requestJson(url, options) {
 }
 
 function shuffled(items) { return shuffle(items); }
-function currentRange(select = $("#page-range")) { return state.ranges[Number(select.value)] || null; }
+function selectedBook(select = $("#book-select")) { return state.books.find((book) => book.id === Number(select.value)) || null; }
+function currentRange(select = $("#page-range"), ranges = state.ranges) { return ranges[Number(select.value)] || null; }
 
-function populateRanges() {
-  const options = state.ranges.map((range, index) => `<option value="${index}">${range.pageStart}–${range.pageEnd} · ${range.wordCount} слов</option>`).join("");
-  for (const select of [$("#page-range"), $("#practice-range")]) {
-    select.innerHTML = options || "<option>Пока нет слов</option>";
-    select.disabled = !state.ranges.length;
+function populateBooks() {
+  const options = state.books.map((book) => `<option value="${book.id}">${escapeHtml(book.name)}</option>`).join("");
+  for (const select of [$("#book-select"), $("#practice-book"), $("#admin-book")]) {
+    select.innerHTML = options || "<option>Книг пока нет</option>";
+    select.disabled = !state.books.length;
   }
 }
 
-async function loadRanges() {
+function populateRangeSelect(select, ranges) {
+  select.innerHTML = ranges.map((range, index) => `<option value="${index}">${range.pageStart}–${range.pageEnd} · ${range.wordCount} слов</option>`).join("") || "<option>Пока нет слов</option>";
+  select.disabled = !ranges.length;
+}
+
+async function loadBooks() {
   try {
-    const data = await requestJson("/api/ranges");
-    state.ranges = data.ranges || [];
-    populateRanges();
-    if (state.ranges.length) await loadWords();
-    else {
-      $("#range-note").textContent = "База пуста — добавьте слова через админ-панель";
-      $("#action-status").textContent = "Нет доступных слов";
-    }
+    const data = await requestJson("/api/books");
+    state.books = data.books || [];
+    populateBooks();
+    await Promise.all([loadRanges(), loadPracticeRanges()]);
   } catch {
     $("#range-note").textContent = "Не удалось подключиться к базе";
     $("#action-status").textContent = "Откройте Cloudflare-версию приложения";
   }
 }
 
+async function loadRanges() {
+  const book = selectedBook();
+  if (!book) return;
+  const data = await requestJson(`/api/ranges?bookId=${book.id}`);
+  state.ranges = data.ranges || [];
+  populateRangeSelect($("#page-range"), state.ranges);
+  if (state.ranges.length) await loadWords();
+  else {
+    state.words = []; state.selected = [];
+    $("#range-note").textContent = "В этой книге пока нет слов";
+    $("#action-status").textContent = "Добавьте страницы через админ-панель";
+    updateSelection();
+  }
+}
+
+async function loadPracticeRanges() {
+  const book = selectedBook($("#practice-book"));
+  if (!book) return;
+  const data = await requestJson(`/api/ranges?bookId=${book.id}`);
+  state.practiceRanges = data.ranges || [];
+  populateRangeSelect($("#practice-range"), state.practiceRanges);
+}
+
 async function loadWords() {
   const range = currentRange();
+  const book = selectedBook();
   if (!range) return;
   $("#action-status").textContent = "Загружаем слова…";
   try {
-    const data = await requestJson(`/api/words?start=${range.pageStart}&end=${range.pageEnd}&limit=200`);
+    const data = await requestJson(`/api/words?bookId=${book.id}&start=${range.pageStart}&end=${range.pageEnd}&limit=200`);
     state.words = data.words || [];
     const slider = $("#word-limit");
     slider.min = state.words.length ? "1" : "0";
@@ -79,6 +108,13 @@ function questionMarkup(word, index) {
   return `<li class="question">${prompt}<div class="option-grid">${options.map((option, optionIndex) => `<span class="option">○ ${LETTERS[optionIndex]}) ${escapeHtml(option.en)}</span>`).join("")}</div></li>`;
 }
 
+function pageCapacity() {
+  const base = state.mode === "choice" ? 12 : 18;
+  const scaleFactor = 100 / state.scale;
+  const compactFactor = state.compact ? 1.28 : 1;
+  return Math.max(4, Math.floor(base * scaleFactor * compactFactor));
+}
+
 function renderSheets() {
   if (!state.selected.length) {
     $("#preview").innerHTML = `<div class="empty-preview"><span>47—48</span><p>Здесь появится готовый тест-лист</p></div>`;
@@ -87,11 +123,19 @@ function renderSheets() {
     return;
   }
   const range = currentRange();
-  const perPage = state.mode === "choice" ? 12 : 18;
+  const book = selectedBook();
+  const perPage = pageCapacity();
   const pages = [];
   for (let index = 0; index < state.selected.length; index += perPage) pages.push(state.selected.slice(index, index + perPage));
-  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet"><header class="sheet-header"><div><h3>Vocabulary Test</h3><span>Pages ${range.pageStart}–${range.pageEnd}</span></div><span>${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol><footer>by aliok123443</footer></article></div>`).join("");
-  $("#preview-summary").textContent = `${state.selected.length} слов · ${state.mode === "fill" ? "вписать ответ" : "выбрать ответ"}`;
+  const factor = state.scale / 100;
+  const spacing = state.compact ? 0.62 : 1;
+  const sheetStyle = [
+    `--title-font:${22 * factor}px`, `--meta-font:${12 * factor}px`, `--question-font:${13 * factor}px`,
+    `--answer-font:${12 * factor}px`, `--option-font:${11.5 * factor}px`, `--question-gap:${10 * spacing}px`,
+    `--section-gap:${17 * spacing}px`, `--micro-gap:${3 * spacing}px`
+  ].join(";");
+  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet${state.compact ? " sheet--compact" : ""}" style="${sheetStyle}"><header class="sheet-header"><div><h3>Vocabulary Test</h3><span>${escapeHtml(book.name)} · Pages ${range.pageStart}–${range.pageEnd}</span></div><span>${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol><footer>by aliok123443</footer></article></div>`).join("");
+  $("#preview-summary").textContent = `${state.selected.length} слов · ${state.scale}% · ${state.compact ? "compact" : "обычные интервалы"}`;
   $("#page-summary").textContent = `${pages.length} ${pages.length === 1 ? "страница" : "страницы"}`;
   $("#action-status").textContent = "Тест-лист готов";
 }
@@ -99,18 +143,21 @@ function renderSheets() {
 function downloadPdf() {
   if (!window.pdfMake || !state.selected.length) return;
   const range = currentRange();
+  const book = selectedBook();
+  const factor = state.scale / 100;
+  const questionGap = (state.compact ? 5 : 10) * factor;
   const content = [
     { text: "Vocabulary Test", style: "title" },
-    { text: `Pages ${range.pageStart}–${range.pageEnd}  ·  ${state.selected.length} words`, color: "#53616b", margin: [0, 0, 0, 14] }
+    { text: `${book.name}  ·  Pages ${range.pageStart}–${range.pageEnd}  ·  ${state.selected.length} words`, color: "#53616b", margin: [0, 0, 0, 14 * factor] }
   ];
   state.selected.forEach((word, index) => {
-    content.push({ text: [{ text: `${index + 1}.  `, bold: true }, `${word.ru} / ${word.kk}`], margin: [0, 0, 0, 4] });
-    if (state.mode === "fill") content.push({ text: "English: __________________________________", margin: [18, 0, 0, 10] });
-    else content.push({ text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("     "), margin: [18, 0, 0, 10] });
+    content.push({ text: [{ text: `${index + 1}.  `, bold: true }, `${word.ru} / ${word.kk}`], margin: [0, 0, 0, 2 * factor] });
+    if (state.mode === "fill") content.push({ text: "English: __________________________________", margin: [18, 0, 0, questionGap] });
+    else content.push({ text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("     "), margin: [18, 0, 0, questionGap] });
   });
   window.pdfMake.createPdf({
-    pageSize: "A4", pageMargins: [44, 42, 44, 42], defaultStyle: { font: "Roboto", fontSize: 10 },
-    styles: { title: { fontSize: 20, bold: true, margin: [0, 0, 0, 4] } }, content,
+    pageSize: "A4", pageMargins: [44, 42, 44, 42], defaultStyle: { font: "Roboto", fontSize: 10 * factor },
+    styles: { title: { fontSize: 20 * factor, bold: true, margin: [0, 0, 0, 4] } }, content,
     footer: { text: "by aliok123443", margin: [44, 8], fontSize: 8, color: "#53616b" }
   }).download(`Vocabulary_${range.pageStart}-${range.pageEnd}.pdf`);
 }
@@ -124,10 +171,11 @@ function openPanel(id) {
 function closePanel(panel) { panel.hidden = true; document.body.classList.remove("panel-open"); }
 
 async function beginPractice() {
-  const range = currentRange($("#practice-range"));
+  const range = currentRange($("#practice-range"), state.practiceRanges);
+  const book = selectedBook($("#practice-book"));
   if (!range) return;
   try {
-    const data = await requestJson(`/api/words?start=${range.pageStart}&end=${range.pageEnd}&limit=100`);
+    const data = await requestJson(`/api/words?bookId=${book.id}&start=${range.pageStart}&end=${range.pageEnd}&limit=100`);
     state.practice = shuffled(data.words || []);
     state.practiceIndex = 0;
     state.practiceScore = 0;
@@ -172,9 +220,13 @@ function collectReview() {
   return $$("#review-rows tr").map((row) => Object.fromEntries($$("input", row).map((input) => [input.dataset.key, input.type === "number" ? Number(input.value) : input.value.trim()])));
 }
 
+$("#book-select").addEventListener("change", loadRanges);
 $("#page-range").addEventListener("change", loadWords);
+$("#practice-book").addEventListener("change", loadPracticeRanges);
 $("#word-limit").addEventListener("input", () => updateSelection());
 $("#quiz-settings").addEventListener("change", (event) => { if (event.target.name === "mode") { state.mode = event.target.value; renderSheets(); } });
+$("#worksheet-scale").addEventListener("input", (event) => { state.scale = Number(event.target.value); $("#scale-output").textContent = `${state.scale}%`; renderSheets(); });
+$("#compact-spaces").addEventListener("change", (event) => { state.compact = event.target.checked; renderSheets(); });
 $("#shuffle-button").addEventListener("click", () => updateSelection(true));
 $("#print-button").addEventListener("click", () => window.print());
 $("#pdf-button").addEventListener("click", downloadPdf);
@@ -183,6 +235,23 @@ $("#admin-open").addEventListener("click", () => { openPanel("admin-panel"); che
 $$('[data-close]').forEach((button) => button.addEventListener("click", () => closePanel(button.closest(".panel"))));
 $("#practice-start").addEventListener("click", beginPractice);
 $("#page-images").addEventListener("change", (event) => { $("#file-summary").textContent = event.target.files.length ? `${event.target.files.length} фото выбрано` : "JPG, PNG или WebP · до 10 МБ"; });
+
+$("#add-book").addEventListener("click", async () => {
+  const input = $("#new-book-name");
+  const name = input.value.trim();
+  if (!name) { $("#import-status").textContent = "Введите название новой книги."; input.focus(); return; }
+  const button = $("#add-book");
+  button.disabled = true;
+  try {
+    const data = await requestJson("/api/admin/books", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
+    input.value = "";
+    await loadBooks();
+    for (const select of [$("#admin-book"), $("#book-select"), $("#practice-book")]) select.value = String(data.book.id);
+    await Promise.all([loadRanges(), loadPracticeRanges()]);
+    $("#import-status").textContent = `Книга «${data.book.name}» добавлена.`;
+  } catch (error) { $("#import-status").textContent = error.message; }
+  finally { button.disabled = false; }
+});
 
 $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -221,13 +290,16 @@ $("#save-words").addEventListener("click", async () => {
   try {
     const data = await requestJson("/api/admin/words", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ words: collectReview(), rangeStart: Number($("#import-page-start").value), rangeEnd: Number($("#import-page-end").value) })
+      body: JSON.stringify({
+        words: collectReview(), bookId: Number($("#admin-book").value),
+        rangeStart: Number($("#import-page-start").value), rangeEnd: Number($("#import-page-end").value)
+      })
     });
     $("#import-status").textContent = `${data.saved} слов сохранено.`;
     $("#review-area").hidden = true;
-    await loadRanges();
+    await Promise.all([loadRanges(), loadPracticeRanges()]);
   } catch (error) { $("#import-status").textContent = error.message; }
   finally { button.disabled = false; }
 });
 
-loadRanges();
+loadBooks();

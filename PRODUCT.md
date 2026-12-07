@@ -23,7 +23,9 @@ The product connects photo-based AI extraction, textbook page metadata, Englishâ
 ## Operating Context
 
 - Teachers select a predefined textbook page range such as pages 47â€“48.
+- Teachers first select a book; page ranges and words are isolated per book.
 - The word-count slider's maximum follows the number of matching words in the database.
+- Worksheet scale is adjustable from 75% to 115%, and Compact spaces reduces vertical gaps to fit more complete questions per page.
 - Test sheets support printable and downloadable output.
 - Students open the Practice Centre from the upper-left navigation and test themselves directly on the website.
 - An administrator opens a compact icon button in the upper-right, authenticates, uploads multiple page photos, reviews AI-extracted words and translations with their page numbers, then saves approved entries to the database.
@@ -32,6 +34,7 @@ The product connects photo-based AI extraction, textbook page metadata, Englishâ
 
 - Deployment may move from GitHub Pages to Cloudflare Pages/Workers.
 - Cloudflare D1 stores words and textbook page metadata.
+- Administrators can select an existing book or add a new book before importing words; every saved range and word belongs to that book.
 - Cloudflare R2 may temporarily hold uploaded images when needed by the import flow.
 - Cloudflare Workers AI analyzes uploaded page images and proposes an English word, Russian translation, Kazakh translation, and source page number.
 - The administrator password is never embedded in browser JavaScript. Authentication is performed server-side using a Cloudflare Secret and a secure session cookie.

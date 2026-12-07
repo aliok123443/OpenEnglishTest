@@ -1,6 +1,6 @@
 # Vocabulary Studio
 
-Vocabulary Studio turns a trilingual textbook word bank into printable test sheets and browser-based student practice. Teachers select a saved page range, choose a word limit, and print or download an A4 worksheet. Administrators can upload textbook photos, review Cloudflare Workers AI's English–Russian–Kazakh extraction, and save approved entries to Cloudflare D1.
+Vocabulary Studio turns a multi-book trilingual word bank into printable test sheets and browser-based student practice. Teachers select a book and saved page range, choose a word limit, adjust the 75–115% worksheet scale, optionally compact spacing, and print or download an A4 worksheet. Administrators can create books, upload textbook photos, review Cloudflare Workers AI's English–Russian–Kazakh extraction, and save approved entries to Cloudflare D1.
 
 ## Architecture
 
@@ -52,11 +52,13 @@ The browser test applies migrations to a local D1 database, inserts fixture word
 
 ## API
 
-- `GET /api/ranges`
-- `GET /api/words?start=47&end=48&limit=20`
+- `GET /api/ranges?bookId=1`
+- `GET /api/books`
+- `GET /api/words?bookId=1&start=47&end=48&limit=20`
 - `POST /api/admin/login`
 - `GET /api/admin/session`
 - `POST /api/admin/extract`
+- `POST /api/admin/books`
 - `POST /api/admin/words`
 
 AI output is never written directly to D1. An administrator must review and explicitly save it.
