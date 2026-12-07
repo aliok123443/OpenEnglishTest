@@ -1,0 +1,233 @@
+const $ = (selector, scope = document) => scope.querySelector(selector);
+const $$ = (selector, scope = document) => [...scope.querySelectorAll(selector)];
+const LETTERS = ["A", "B", "C", "D"];
+const state = { ranges: [], words: [], selected: [], mode: "fill", practice: [], practiceIndex: 0, practiceScore: 0 };
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
+}
+
+async function requestJson(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос.");
+  return data;
+}
+
+function shuffled(items) { return shuffle(items); }
+function currentRange(select = $("#page-range")) { return state.ranges[Number(select.value)] || null; }
+
+function populateRanges() {
+  const options = state.ranges.map((range, index) => `<option value="${index}">${range.pageStart}–${range.pageEnd} · ${range.wordCount} слов</option>`).join("");
+  for (const select of [$("#page-range"), $("#practice-range")]) {
+    select.innerHTML = options || "<option>Пока нет слов</option>";
+    select.disabled = !state.ranges.length;
+  }
+}
+
+async function loadRanges() {
+  try {
+    const data = await requestJson("/api/ranges");
+    state.ranges = data.ranges || [];
+    populateRanges();
+    if (state.ranges.length) await loadWords();
+    else {
+      $("#range-note").textContent = "База пуста — добавьте слова через админ-панель";
+      $("#action-status").textContent = "Нет доступных слов";
+    }
+  } catch {
+    $("#range-note").textContent = "Не удалось подключиться к базе";
+    $("#action-status").textContent = "Откройте Cloudflare-версию приложения";
+  }
+}
+
+async function loadWords() {
+  const range = currentRange();
+  if (!range) return;
+  $("#action-status").textContent = "Загружаем слова…";
+  try {
+    const data = await requestJson(`/api/words?start=${range.pageStart}&end=${range.pageEnd}&limit=200`);
+    state.words = data.words || [];
+    const slider = $("#word-limit");
+    slider.min = state.words.length ? "1" : "0";
+    slider.max = String(state.words.length);
+    slider.value = String(Math.min(20, state.words.length));
+    slider.disabled = !state.words.length;
+    $("#limit-max").textContent = `${state.words.length} доступно`;
+    $("#range-note").textContent = `Страницы ${range.pageStart}–${range.pageEnd}`;
+    updateSelection();
+  } catch (error) { $("#action-status").textContent = error.message; }
+}
+
+function updateSelection(randomize = false) {
+  const limit = Number($("#word-limit").value);
+  state.selected = (randomize ? shuffled(state.words) : state.words).slice(0, limit);
+  $("#limit-output").textContent = String(limit);
+  for (const button of [$("#shuffle-button"), $("#print-button"), $("#pdf-button")]) button.disabled = !limit;
+  renderSheets();
+}
+
+function optionsFor(word, pool = state.words) {
+  const distractors = shuffled(pool.filter((item) => item.id !== word.id && item.en.toLocaleLowerCase() !== word.en.toLocaleLowerCase())).slice(0, 3);
+  return shuffled([word, ...distractors]);
+}
+
+function questionMarkup(word, index) {
+  const prompt = `<div class="translation-row"><b>${index + 1}.</b><span>${escapeHtml(word.ru)} / ${escapeHtml(word.kk)}</span></div>`;
+  if (state.mode === "fill") return `<li class="question">${prompt}<div class="answer-line"><span>English:</span><i></i></div></li>`;
+  const options = optionsFor(word);
+  return `<li class="question">${prompt}<div class="option-grid">${options.map((option, optionIndex) => `<span class="option">○ ${LETTERS[optionIndex]}) ${escapeHtml(option.en)}</span>`).join("")}</div></li>`;
+}
+
+function renderSheets() {
+  if (!state.selected.length) {
+    $("#preview").innerHTML = `<div class="empty-preview"><span>47—48</span><p>Здесь появится готовый тест-лист</p></div>`;
+    $("#preview-summary").textContent = "Сначала выберите страницы";
+    $("#page-summary").textContent = "0 страниц";
+    return;
+  }
+  const range = currentRange();
+  const perPage = state.mode === "choice" ? 12 : 18;
+  const pages = [];
+  for (let index = 0; index < state.selected.length; index += perPage) pages.push(state.selected.slice(index, index + perPage));
+  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet"><header class="sheet-header"><div><h3>Vocabulary Test</h3><span>Pages ${range.pageStart}–${range.pageEnd}</span></div><span>${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol><footer>by aliok123443</footer></article></div>`).join("");
+  $("#preview-summary").textContent = `${state.selected.length} слов · ${state.mode === "fill" ? "вписать ответ" : "выбрать ответ"}`;
+  $("#page-summary").textContent = `${pages.length} ${pages.length === 1 ? "страница" : "страницы"}`;
+  $("#action-status").textContent = "Тест-лист готов";
+}
+
+function downloadPdf() {
+  if (!window.pdfMake || !state.selected.length) return;
+  const range = currentRange();
+  const content = [
+    { text: "Vocabulary Test", style: "title" },
+    { text: `Pages ${range.pageStart}–${range.pageEnd}  ·  ${state.selected.length} words`, color: "#53616b", margin: [0, 0, 0, 14] }
+  ];
+  state.selected.forEach((word, index) => {
+    content.push({ text: [{ text: `${index + 1}.  `, bold: true }, `${word.ru} / ${word.kk}`], margin: [0, 0, 0, 4] });
+    if (state.mode === "fill") content.push({ text: "English: __________________________________", margin: [18, 0, 0, 10] });
+    else content.push({ text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("     "), margin: [18, 0, 0, 10] });
+  });
+  window.pdfMake.createPdf({
+    pageSize: "A4", pageMargins: [44, 42, 44, 42], defaultStyle: { font: "Roboto", fontSize: 10 },
+    styles: { title: { fontSize: 20, bold: true, margin: [0, 0, 0, 4] } }, content,
+    footer: { text: "by aliok123443", margin: [44, 8], fontSize: 8, color: "#53616b" }
+  }).download(`Vocabulary_${range.pageStart}-${range.pageEnd}.pdf`);
+}
+
+function openPanel(id) {
+  const panel = $(`#${id}`);
+  panel.hidden = false;
+  document.body.classList.add("panel-open");
+  panel.querySelector("button, input, select")?.focus();
+}
+function closePanel(panel) { panel.hidden = true; document.body.classList.remove("panel-open"); }
+
+async function beginPractice() {
+  const range = currentRange($("#practice-range"));
+  if (!range) return;
+  try {
+    const data = await requestJson(`/api/words?start=${range.pageStart}&end=${range.pageEnd}&limit=100`);
+    state.practice = shuffled(data.words || []);
+    state.practiceIndex = 0;
+    state.practiceScore = 0;
+    showPracticeQuestion();
+  } catch (error) { $("#practice-stage").innerHTML = `<p>${escapeHtml(error.message)}</p>`; }
+}
+
+function showPracticeQuestion() {
+  const stage = $("#practice-stage");
+  const word = state.practice[state.practiceIndex];
+  if (!word) {
+    stage.innerHTML = `<div class="practice-result"><b>${state.practiceScore} / ${state.practice.length}</b><h3>Тренировка завершена</h3><button class="button button-primary" id="practice-again">Ещё раз</button></div>`;
+    $("#practice-again").onclick = beginPractice;
+    return;
+  }
+  const options = optionsFor(word, state.practice);
+  stage.innerHTML = `<div class="practice-progress"><span>${state.practiceIndex + 1} из ${state.practice.length}</span><span>${state.practiceScore} верно</span></div><div class="practice-card"><p>${escapeHtml(word.ru)} / ${escapeHtml(word.kk)}</p><h3>Какое слово подходит?</h3><div class="practice-options">${options.map((item) => `<button type="button" data-correct="${item.id === word.id}">${escapeHtml(item.en)}</button>`).join("")}</div><p class="practice-feedback" role="status"></p></div>`;
+  $$(".practice-options button", stage).forEach((button) => {
+    button.onclick = () => {
+      const correct = button.dataset.correct === "true";
+      if (correct) state.practiceScore += 1;
+      $$(".practice-options button", stage).forEach((item) => { item.disabled = true; if (item.dataset.correct === "true") item.classList.add("is-correct"); });
+      if (!correct) button.classList.add("is-wrong");
+      $(".practice-feedback", stage).textContent = correct ? "Верно!" : `Правильный ответ: ${word.en}`;
+      setTimeout(() => { state.practiceIndex += 1; showPracticeQuestion(); }, 900);
+    };
+  });
+}
+
+async function checkAdminSession() {
+  try { const data = await requestJson("/api/admin/session"); if (data.authenticated) showImporter(); } catch { /* Login stays visible. */ }
+}
+function showImporter() { $("#login-form").hidden = true; $("#import-workspace").hidden = false; }
+
+function renderReview(words) {
+  $("#review-rows").innerHTML = words.map((word) => `<tr><td><input data-key="english" value="${escapeHtml(word.english)}" aria-label="English"></td><td><input data-key="russian" value="${escapeHtml(word.russian)}" aria-label="Русский"></td><td><input data-key="kazakh" value="${escapeHtml(word.kazakh)}" aria-label="Қазақша"></td><td><div class="page-cell"><input data-key="pageStart" type="number" min="1" value="${Number(word.pageStart)}" aria-label="Первая страница"><span>–</span><input data-key="pageEnd" type="number" min="1" value="${Number(word.pageEnd)}" aria-label="Последняя страница"></div></td><td><button class="remove-row" type="button" aria-label="Удалить строку">×</button></td></tr>`).join("");
+  $$(".remove-row").forEach((button) => { button.onclick = () => button.closest("tr").remove(); });
+  $("#review-area").hidden = false;
+}
+
+function collectReview() {
+  return $$("#review-rows tr").map((row) => Object.fromEntries($$("input", row).map((input) => [input.dataset.key, input.type === "number" ? Number(input.value) : input.value.trim()])));
+}
+
+$("#page-range").addEventListener("change", loadWords);
+$("#word-limit").addEventListener("input", () => updateSelection());
+$("#quiz-settings").addEventListener("change", (event) => { if (event.target.name === "mode") { state.mode = event.target.value; renderSheets(); } });
+$("#shuffle-button").addEventListener("click", () => updateSelection(true));
+$("#print-button").addEventListener("click", () => window.print());
+$("#pdf-button").addEventListener("click", downloadPdf);
+$("#practice-open").addEventListener("click", () => openPanel("practice-panel"));
+$("#admin-open").addEventListener("click", () => { openPanel("admin-panel"); checkAdminSession(); });
+$$('[data-close]').forEach((button) => button.addEventListener("click", () => closePanel(button.closest(".panel"))));
+$("#practice-start").addEventListener("click", beginPractice);
+$("#page-images").addEventListener("change", (event) => { $("#file-summary").textContent = event.target.files.length ? `${event.target.files.length} фото выбрано` : "JPG, PNG или WebP · до 10 МБ"; });
+
+$("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = $("#login-status");
+  status.textContent = "Проверяем…";
+  try {
+    await requestJson("/api/admin/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: $("#admin-password").value }) });
+    $("#admin-password").value = "";
+    showImporter();
+  } catch (error) { status.textContent = error.message; }
+});
+
+$("#extract-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("#extract-button");
+  const status = $("#import-status");
+  button.disabled = true;
+  button.textContent = "Распознаём…";
+  status.textContent = "Gemini читает страницы и переводит слова.";
+  try {
+    const form = new FormData();
+    form.set("pageStart", $("#import-page-start").value);
+    form.set("pageEnd", $("#import-page-end").value);
+    for (const file of $("#page-images").files) form.append("images", file);
+    const data = await requestJson("/api/admin/extract", { method: "POST", body: form });
+    renderReview(data.words);
+    $("#model-label").textContent = data.model;
+    status.textContent = `Найдено ${data.words.length} слов. Проверьте таблицу.`;
+  } catch (error) { status.textContent = error.message; }
+  finally { button.disabled = false; button.textContent = "Распознать слова"; }
+});
+
+$("#save-words").addEventListener("click", async () => {
+  const button = $("#save-words");
+  button.disabled = true;
+  try {
+    const data = await requestJson("/api/admin/words", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ words: collectReview(), rangeStart: Number($("#import-page-start").value), rangeEnd: Number($("#import-page-end").value) })
+    });
+    $("#import-status").textContent = `${data.saved} слов сохранено.`;
+    $("#review-area").hidden = true;
+    await loadRanges();
+  } catch (error) { $("#import-status").textContent = error.message; }
+  finally { button.disabled = false; }
+});
+
+loadRanges();

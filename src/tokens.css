@@ -1,0 +1,69 @@
+:root {
+  color-scheme: light;
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.266rem;
+  --text-2xl: 1.424rem;
+  --text-3xl: 1.602rem;
+  --text-display: 1.802rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --color-paper: oklch(91% 0.012 245);
+  --color-paper-2: oklch(87% 0.014 245);
+  --color-paper-3: oklch(82% 0.014 245);
+  --color-sheet: oklch(98% 0.006 245);
+  --color-ink: oklch(17% 0.022 245);
+  --color-ink-2: oklch(27% 0.019 245);
+  --color-muted: oklch(42% 0.017 245);
+  --color-rule: oklch(74% 0.015 245);
+  --color-rule-2: oklch(39% 0.019 245);
+  --color-accent: oklch(48% 0.16 250);
+  --color-accent-2: oklch(40% 0.145 250);
+  --color-accent-soft: oklch(91% 0.035 250);
+  --color-accent-ink: oklch(98% 0.006 245);
+  --color-focus: oklch(53% 0.19 250);
+  --color-error: oklch(50% 0.18 25);
+  --color-success: oklch(48% 0.12 150);
+  --font-display: "Hanken Grotesk", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+  --container: 1440px;
+  --gutter: 40px;
+  --settings-width: 360px;
+  --control-height: 40px;
+  --hit-target: 44px;
+  --sheet-pad-x: 14mm;
+  --sheet-pad-top: 13mm;
+  --sheet-pad-bottom: 15mm;
+  --paper-width: 794px;
+  --paper-height: 1123px;
+  --radius-control: 2px;
+  --rule-hair: 1px;
+  --rule-bar: 2px;
+  --z-sticky: 200;
+  --z-toast: 500;
+}
+
+@media (max-width: 60rem) {
+  :root {
+    --gutter: 24px;
+  }
+}
+
+@media (max-width: 40rem) {
+  :root {
+    --gutter: 16px;
+  }
+}

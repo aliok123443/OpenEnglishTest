@@ -1,0 +1,62 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+## Users
+
+- Teachers prepare printable vocabulary test sheets from words associated with selected textbook page ranges.
+- Students practise the same vocabulary interactively in the Practice Centre on the website.
+- An administrator imports vocabulary from one or more photographed textbook pages.
+
+## Product Purpose
+
+Turn photographed textbook vocabulary into a reusable trilingual word bank and let teachers generate appropriately sized worksheets from it. Success means that a teacher can select a known page range, choose a word count up to the available maximum, and immediately print or download a valid test sheet; students can practise those words without printing.
+
+## Positioning
+
+The product connects photo-based AI extraction, textbook page metadata, English–Russian–Kazakh vocabulary, printable worksheets, and browser-based student practice in one workflow.
+
+## Operating Context
+
+- Teachers select a predefined textbook page range such as pages 47–48.
+- The word-count slider's maximum follows the number of matching words in the database.
+- Test sheets support printable and downloadable output.
+- Students open the Practice Centre from the upper-left navigation and test themselves directly on the website.
+- An administrator opens a compact icon button in the upper-right, authenticates, uploads multiple page photos, reviews AI-extracted words and translations with their page numbers, then saves approved entries to the database.
+
+## Capabilities and Constraints
+
+- Deployment may move from GitHub Pages to Cloudflare Pages/Workers.
+- Cloudflare D1 stores words and textbook page metadata.
+- Cloudflare R2 may temporarily hold uploaded images when needed by the import flow.
+- Gemini analyzes uploaded page images and proposes an English word, Russian translation, Kazakh translation, and source page number.
+- The administrator password is never embedded in browser JavaScript. Authentication is performed server-side using a Cloudflare Secret and a secure session cookie.
+- Existing multiple-choice, fill-in, shuffle, print, PDF, and adaptive A4 pagination behavior should be preserved where applicable.
+- Exact textbook/course taxonomy beyond page ranges remains an open product decision.
+
+## Brand Commitments
+
+The existing restrained, practical, print-oriented character and the `by aliok123443` credit are established product elements. Product UI copy may be localized; the final default interface language remains an open decision.
+
+## Evidence on Hand
+
+- Existing standalone worksheet generator and A4 pagination implementation in `src/`.
+- Existing English–Russian–Kazakh Unit 9 vocabulary dataset in `src/vocabulary.js`.
+- Existing unit and end-to-end tests in `tests/`.
+- No real textbook photographs, Cloudflare account identifiers, Gemini API key, or production database are present in the repository.
+
+## Product Principles
+
+- Keep worksheet creation quick: page range first, then a bounded word count, then output.
+- Keep student practice open and simple while protecting all administrative actions server-side.
+- Treat AI extraction as a draft that an administrator reviews before database insertion.
+- Preserve page provenance for every vocabulary entry.
+- Keep printable output reliable and readable across supported word counts.
+
+## Accessibility & Inclusion
+
+Keyboard operation, visible focus, descriptive labels, adequate contrast, reduced-motion support, and usable touch targets are required across teacher, student, and administrator workflows.

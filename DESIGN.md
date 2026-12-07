@@ -1,0 +1,29 @@
+# Design system
+
+<!-- impeccable:design-schema 1 -->
+
+Vocabulary Studio uses a restrained educational-workbench visual language. The interface should feel like a precise companion to a printed worksheet: cool paper-blue surroundings, white A4 output, dark ink, and one clear blue action color.
+
+## Foundations
+
+- Background layers use the cool neutral paper scale in `src/tokens.css`.
+- Text uses Hanken Grotesk/Noto Sans-compatible workhorse stacks; printed content stays plain and highly legible.
+- Controls use compact 6–12px radii. Small icon controls may use 12px; sheets stay square.
+- One-pixel rules group controls; the major workspace and sheet header use a two-pixel ink rule.
+- Blue indicates selection and primary action. Green and red are reserved for correct and incorrect practice answers.
+
+## Layout
+
+The desktop generator is a sticky 300–370px control column beside a dominant A4 preview. At tablet widths it becomes a single column. Full-screen Practice and Admin panels replace the workspace while active so their tasks have clear focus without modal crowding.
+
+## Components
+
+- Header: Practice Centre at upper left, centered wordmark on desktop, compact 42px admin shield at upper right.
+- Settings: page-range select, bounded word-count range, two task-format choices, shuffle, print, and PDF actions.
+- Sheet: true A4 proportion, restrained header, student lines, numbered questions, and persistent author credit.
+- Practice: one question at a time with immediate correct/incorrect feedback and a final score.
+- Import: page range, multi-image dropzone, AI status, editable review table, explicit save action.
+
+## Interaction and accessibility
+
+All controls have visible focus treatment and usable touch targets. Native form semantics and live status regions communicate asynchronous actions. Reduced-motion preferences are respected by the base stylesheet. Loading, disabled, empty, error, correct, and incorrect states are represented in text as well as color.

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Тест-листы и практика английских слов по страницам учебника.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232b5db5'/%3E%3Cpath d='M15 15h14a7 7 0 0 1 7 7v28H22a7 7 0 0 0-7 7V15Zm34 0H35a7 7 0 0 0-7 7v28h14a7 7 0 0 1 7 7V15Z' fill='none' stroke='white' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <title>Vocabulary Studio</title>
+  <!-- INLINE_STYLE -->
+</head>
+<body>
+  <a class="skip-link" href="#main">К содержимому</a>
+  <header class="site-header">
+    <button class="header-action practice-link" id="practice-open" type="button">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5v-16Z"/></svg>
+      <span>Центр практики</span>
+    </button>
+    <a class="wordmark" href="#main">Vocabulary Studio</a>
+    <button class="admin-trigger" id="admin-open" type="button" aria-label="Панель администратора" title="Панель администратора">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.8 2.9 8.2 7 10 4.1-1.8 7-5.2 7-10V6l-7-3Zm0 4a2.4 2.4 0 1 1 0 4.8A2.4 2.4 0 0 1 12 7Zm-4 9.2c.5-2 2-3.2 4-3.2s3.5 1.2 4 3.2c-1.1 1.1-2.4 1.9-4 2.7-1.6-.8-2.9-1.6-4-2.7Z"/></svg>
+    </button>
+  </header>
+
+  <main id="main" class="workspace">
+    <aside class="settings" aria-labelledby="generator-title">
+      <div class="settings-heading">
+        <h1 id="generator-title">Соберите тест-лист</h1>
+        <p>Выберите страницы учебника — нужные слова появятся автоматически.</p>
+      </div>
+      <form id="quiz-settings" novalidate>
+        <div class="field">
+          <label for="page-range">Страницы</label>
+          <select id="page-range" disabled><option>Загрузка…</option></select>
+          <small id="range-note">Подключаемся к словарю</small>
+        </div>
+        <div class="range-control">
+          <div class="range-heading"><label for="word-limit">Количество слов</label><output id="limit-output">0</output></div>
+          <input id="word-limit" type="range" min="0" max="0" value="0" disabled>
+          <div class="range-bounds"><span>1</span><span id="limit-max">0 доступно</span></div>
+        </div>
+        <fieldset class="mode-fieldset">
+          <legend>Формат заданий</legend>
+          <div class="mode-options">
+            <input id="mode-fill" name="mode" type="radio" value="fill" checked>
+            <label for="mode-fill"><strong>Вписать слово</strong><span>Перевод и строка для ответа</span></label>
+            <input id="mode-choice" name="mode" type="radio" value="choice">
+            <label for="mode-choice"><strong>Выбрать ответ</strong><span>Четыре варианта A–D</span></label>
+          </div>
+        </fieldset>
+        <button id="shuffle-button" class="button button-secondary button-wide" type="button" disabled>Перемешать слова</button>
+        <div class="action-row">
+          <button id="print-button" class="button button-secondary" type="button" disabled>Печать</button>
+          <button id="pdf-button" class="button button-primary" type="button" disabled>Скачать PDF</button>
+        </div>
+      </form>
+      <p id="action-status" class="status" role="status">Загружаем словарь…</p>
+    </aside>
+
+    <section class="preview-region" aria-labelledby="preview-title">
+      <div class="preview-heading">
+        <div><h2 id="preview-title">Предпросмотр</h2><p id="preview-summary">Сначала выберите страницы</p></div>
+        <span id="page-summary">0 страниц</span>
+      </div>
+      <div id="preview" class="preview-stack">
+        <div class="empty-preview"><span>47—48</span><p>Здесь появится готовый тест-лист</p></div>
+      </div>
+    </section>
+  </main>
+
+  <section class="panel" id="practice-panel" hidden aria-labelledby="practice-title">
+    <header class="panel-bar">
+      <button class="icon-button" data-close="practice-panel" type="button" aria-label="Закрыть">←</button>
+      <div><h2 id="practice-title">Центр практики</h2><p>Проверяйте себя прямо на сайте</p></div>
+    </header>
+    <div class="practice-shell">
+      <div class="practice-setup">
+        <label for="practice-range">Страницы</label><select id="practice-range" disabled></select>
+        <button id="practice-start" class="button button-primary" type="button">Начать тренировку</button>
+      </div>
+      <div id="practice-stage" class="practice-stage"><p>Выберите страницы и начните тренировку.</p></div>
+    </div>
+  </section>
+
+  <section class="panel" id="admin-panel" hidden aria-labelledby="admin-title">
+    <header class="panel-bar">
+      <button class="icon-button" data-close="admin-panel" type="button" aria-label="Закрыть">←</button>
+      <div><h2 id="admin-title">Импорт слов</h2><p>Фотографии → проверка → база</p></div>
+    </header>
+    <div class="admin-shell">
+      <form id="login-form" class="login-form">
+        <h3>Вход администратора</h3><p>Введите пароль для работы со словарём.</p>
+        <label for="admin-password">Пароль</label><input id="admin-password" type="password" autocomplete="current-password" required>
+        <button class="button button-primary" type="submit">Войти</button><p id="login-status" class="status" role="status"></p>
+      </form>
+      <div id="import-workspace" hidden>
+        <form id="extract-form" class="extract-form">
+          <div class="import-heading"><div><h3>Новая подборка</h3><p>Загрузите до 8 чётких фотографий и проверьте результат.</p></div><span id="model-label">Gemini</span></div>
+          <div class="page-fields">
+            <label>Первая страница<input id="import-page-start" type="number" min="1" required></label>
+            <label>Последняя страница<input id="import-page-end" type="number" min="1" required></label>
+          </div>
+          <label class="dropzone" for="page-images">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v5h14v-5"/></svg>
+            <strong>Добавить фотографии</strong><span id="file-summary">JPG, PNG или WebP · до 10 МБ</span>
+          </label>
+          <input id="page-images" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden required>
+          <button id="extract-button" class="button button-primary" type="submit">Распознать слова</button><p id="import-status" class="status" role="status"></p>
+        </form>
+        <div id="review-area" hidden>
+          <div class="review-heading"><div><h3>Проверьте результат</h3><p>Исправьте ошибки перед сохранением.</p></div><button id="save-words" class="button button-primary" type="button">Сохранить</button></div>
+          <div class="table-wrap"><table><thead><tr><th>English</th><th>Русский</th><th>Қазақша</th><th>Страницы</th><th><span class="sr-only">Удалить</span></th></tr></thead><tbody id="review-rows"></tbody></table></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <noscript><p class="noscript-message">Для работы приложения нужен JavaScript.</p></noscript>
+  <!-- INLINE_VENDOR -->
+  <!-- INLINE_APP -->
+</body>
+</html>

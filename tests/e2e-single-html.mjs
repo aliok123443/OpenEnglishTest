@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import path from "node:path";
+import puppeteer from "puppeteer-core";
+
+const root = path.resolve(import.meta.dirname, "..");
+const wranglerBin = path.join(root, "node_modules", "wrangler", "bin", "wrangler.js");
+execFileSync(process.execPath, [wranglerBin, "d1", "migrations", "apply", "vocabulary-db", "--local"], { cwd: root, stdio: "pipe" });
+execFileSync(process.execPath, [wranglerBin, "d1", "execute", "vocabulary-db", "--local", "--file", "tests/fixtures/seed.sql"], { cwd: root, stdio: "pipe" });
+
+const server = spawn(process.execPath, [wranglerBin, "dev", "--port", "8787", "--var", "GEMINI_API_KEY:test-key", "--var", "ADMIN_PASSWORD:test-password", "--var", "SESSION_SECRET:test-session-secret"], {
+  cwd: root, stdio: ["ignore", "pipe", "pipe"], shell: false
+});
+
+let output = "";
+const waitForServer = new Promise((resolve, reject) => {
+  const timeout = setTimeout(() => reject(new Error(`Wrangler did not start:\n${output}`)), 30000);
+  const onData = (chunk) => {
+    output += chunk.toString();
+    if (output.includes("Ready on") || output.includes("localhost:8787")) { clearTimeout(timeout); resolve(); }
+  };
+  server.stdout.on("data", onData);
+  server.stderr.on("data", onData);
+  server.on("exit", (code) => { if (code) reject(new Error(`Wrangler exited ${code}:\n${output}`)); });
+});
+
+let browser;
+try {
+  await waitForServer;
+  browser = await puppeteer.launch({ executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", headless: true, args: ["--no-sandbox"] });
+  const page = await browser.newPage();
+  page.setDefaultNavigationTimeout(90000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+  await page.goto("http://127.0.0.1:8787", { waitUntil: "domcontentloaded" });
+  try {
+    await page.waitForFunction(() => document.querySelector("#word-limit")?.max === "5", { timeout: 10000 });
+  } catch (error) {
+    console.error(await page.evaluate(() => ({ note: document.querySelector("#range-note")?.textContent, status: document.querySelector("#action-status")?.textContent, slider: document.querySelector("#word-limit")?.outerHTML })));
+    console.error(errors);
+    throw error;
+  }
+
+  assert.equal(await page.$eval("#page-range", (node) => node.selectedOptions[0].textContent.includes("47–48")), true);
+  assert.equal(await page.$eval("#limit-max", (node) => node.textContent), "5 доступно");
+  assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 5);
+  assert.deepEqual(errors, []);
+  await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-1440.png", fullPage: false });
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-390.png", fullPage: false });
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+
+  await page.click("#practice-open");
+  assert.equal(await page.$eval("#practice-panel", (node) => node.hidden), false);
+  await page.click('[data-close="practice-panel"]');
+  await page.click("#admin-open");
+  await page.type("#admin-password", "test-password");
+  await Promise.all([page.click('#login-form button[type="submit"]'), page.waitForFunction(() => !document.querySelector("#import-workspace")?.hidden)]);
+  assert.equal(await page.$eval("#import-workspace", (node) => node.hidden), false);
+
+  await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-admin-1440.png", fullPage: false });
+  console.log("Vocabulary Studio E2E passed.");
+} finally {
+  if (browser) await browser.close();
+  if (process.platform === "win32") {
+    try { execFileSync("taskkill.exe", ["/pid", String(server.pid), "/t", "/f"], { stdio: "ignore" }); } catch { /* Already stopped. */ }
+  } else server.kill("SIGTERM");
+}
