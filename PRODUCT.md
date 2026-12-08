@@ -39,12 +39,15 @@ The product connects photo-based AI extraction, textbook page metadata, English�
 - Cloudflare Workers AI analyzes uploaded page images and proposes an English word, Russian translation, Kazakh translation, and source page number.
 - The administrator password is never embedded in browser JavaScript. Authentication is performed server-side using a Cloudflare Secret and a secure session cookie.
 - Existing multiple-choice, fill-in, shuffle, print, PDF, and adaptive A4 pagination behavior should be preserved where applicable.
-- A worksheet may combine two stored page ranges from the same book; duplicate word records are removed automatically.
+- A worksheet may combine up to three stored page ranges from the same book; the third selector appears after the second range is chosen, and duplicate word records are removed automatically.
+- Compact ABCD worksheets inspect the longest prompt and option before choosing two or three columns. Three columns are used only when the real text-length limits are safe.
+- Scan-ready ABCD sheets include answer bubbles, four registration marks, perimeter measurement ticks, safe-zone guides, a short form code, and a QR that references a server-side answer key.
+- Authenticated administrators can upload a full-sheet photo, recover the form code from QR, and ask Workers AI to grade marked answers against the D1 answer key.
 - Exact textbook/course taxonomy beyond page ranges remains an open product decision.
 
 ## Brand Commitments
 
-The existing restrained, practical, print-oriented character is established. Every generated sheet uses nearly the full printable A4 width and carries the author's mark `aliok123443` as a page-spanning diagonal, lightly transparent watermark behind the content; no separate footer credit is used. Multiple-choice answers are stacked A–D beneath their own prompt so long words never drift into another question. Product UI copy may be localized; the final default interface language remains an open decision.
+The existing restrained, practical, print-oriented character is established. Every generated sheet uses nearly the full printable A4 width and carries the author's mark `aliok123443` as a page-spanning diagonal, lightly transparent watermark behind the content; no separate footer credit is used. Multiple-choice answers are stacked A–D beneath their own prompt so long words never drift into another question. In scan-ready mode, high-contrast machine marks lead while the watermark recedes enough not to interfere. Product UI copy may be localized; the final default interface language remains an open decision.
 
 ## Evidence on Hand
 

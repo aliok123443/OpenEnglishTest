@@ -3,6 +3,7 @@ import { createSession, passwordMatches, readCookie, verifySession } from "./aut
 const SESSION_COOKIE = "vocab_admin";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const loginAttempts = new Map();
+const formAttempts = new Map();
 const SECURITY_HEADERS = {
   "content-security-policy": "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
@@ -33,6 +34,20 @@ export function normalizeExtractedWords(extracted, pageStart, pageEnd) {
     word.english && /[A-Za-z]/.test(word.english) && !/[\u0400-\u04FF]/.test(word.english)
     && word.russian && word.kazakh && word.pageStart >= pageStart && word.pageEnd <= pageEnd
   ));
+}
+
+export function normalizeGradedAnswers(answers, maximum) {
+  if (!Array.isArray(answers)) return [];
+  const unique = new Map();
+  for (const answer of answers) {
+    const number = integer(answer?.number, 1, maximum);
+    const choice = cleanText(answer?.choice, 1).toUpperCase();
+    const confidence = Math.max(0, Math.min(1, Number(answer?.confidence) || 0));
+    if (number && /^[ABCD]$/.test(choice) && (!unique.has(number) || confidence > unique.get(number).confidence)) {
+      unique.set(number, { number, choice, confidence });
+    }
+  }
+  return [...unique.values()].sort((a, b) => a.number - b.number);
 }
 
 async function isAdmin(request, env) {
@@ -106,6 +121,88 @@ async function listWords(request, env) {
     FROM words WHERE book_id = ? AND page_start >= ? AND page_end <= ? ORDER BY page_start, english LIMIT ?
   `).bind(bookId, start, end, limit).all();
   return json({ words: result.results });
+}
+
+async function createScanForm(request, env) {
+  const client = request.headers.get("CF-Connecting-IP") || "unknown";
+  const now = Date.now();
+  const recent = (formAttempts.get(client) || []).filter((timestamp) => now - timestamp < 15 * 60 * 1000);
+  if (recent.length >= 40) return json({ error: "Слишком много созданных бланков. Подождите несколько минут." }, 429);
+  const body = await request.json();
+  const answerKey = cleanText(body.answerKey, 200).toUpperCase();
+  if (!/^[ABCD]{1,200}$/.test(answerKey)) return json({ error: "Некорректный ключ ответов." }, 400);
+  const layout = {
+    columns: integer(body.layout?.columns, 2, 3) || 2,
+    scale: integer(body.layout?.scale, 50, 150) || 100,
+    compact: Boolean(body.layout?.compact)
+  };
+  const bytes = crypto.getRandomValues(new Uint8Array(7));
+  const code = [...bytes].map((byte) => byte.toString(36).padStart(2, "0")).join("").toUpperCase().slice(0, 12);
+  await env.DB.prepare(`
+    INSERT INTO scan_forms (code, answer_key, question_count, layout_json) VALUES (?, ?, ?, ?)
+  `).bind(code, answerKey, answerKey.length, JSON.stringify(layout)).run();
+  recent.push(now);
+  formAttempts.set(client, recent);
+  return json({ code, questionCount: answerKey.length }, 201);
+}
+
+async function gradeScanForm(request, env) {
+  if (!(await isAdmin(request, env))) return json({ error: "Сессия администратора истекла." }, 401);
+  const form = await request.formData();
+  const code = cleanText(form.get("code"), 20).toUpperCase().replace(/^VS1:/, "");
+  const image = form.get("image");
+  if (!/^[A-Z0-9]{6,20}$/.test(code)) return json({ error: "Не удалось прочитать код бланка. Введите код под QR вручную." }, 400);
+  if (!(image instanceof File) || !image.size || image.size > 12 * 1024 * 1024 || !image.type.startsWith("image/")) {
+    return json({ error: "Добавьте JPG, PNG или WebP размером до 12 МБ." }, 400);
+  }
+  const stored = await env.DB.prepare(`
+    SELECT answer_key AS answerKey, question_count AS questionCount, layout_json AS layout
+    FROM scan_forms WHERE code = ? AND expires_at > datetime('now')
+  `).bind(code).first();
+  if (!stored) return json({ error: "Код бланка не найден или срок его действия истёк." }, 404);
+
+  const schema = {
+    type: "object",
+    properties: {
+      studentName: { type: "string" },
+      answers: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { number: { type: "integer" }, choice: { type: "string" }, confidence: { type: "number" } },
+          required: ["number", "choice", "confidence"]
+        }
+      }
+    },
+    required: ["studentName", "answers"]
+  };
+  const prompt = `Grade this machine-readable multiple-choice worksheet. It has ${stored.questionCount} numbered questions with choices A-D. Use the four solid corner registration marks, perimeter measurement ticks, and QR position only to correct perspective. Ignore the pale diagonal watermark and every unfilled printed bubble. Report a choice only when one bubble is visibly filled or strongly marked. If a row is blank or ambiguous, omit it. Preserve the handwritten student name when readable. Return only the requested JSON object.`;
+  const imageUrl = `data:${image.type};base64,${arrayBufferToBase64(await image.arrayBuffer())}`;
+  const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
+  let data;
+  try {
+    data = await env.AI.run(model, {
+      messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageUrl } }] }],
+      guided_json: schema,
+      temperature: 0,
+      max_tokens: 4096
+    });
+  } catch (error) {
+    console.error("Workers AI grading failed", error);
+    return json({ error: "Cloudflare AI не смог проверить фотографию. Снимите лист ровнее и при хорошем освещении." }, 502);
+  }
+  const text = typeof data?.response === "string" ? data.response : JSON.stringify(data?.response ?? data);
+  let parsed;
+  try { parsed = JSON.parse(text || "{}"); } catch { return json({ error: "AI вернул результат в неизвестном формате." }, 502); }
+  const answers = normalizeGradedAnswers(parsed.answers, stored.questionCount);
+  const key = stored.answerKey;
+  const correct = answers.filter((answer) => key[answer.number - 1] === answer.choice).length;
+  const answered = answers.length;
+  const details = Array.from({ length: stored.questionCount }, (_, index) => {
+    const found = answers.find((answer) => answer.number === index + 1);
+    return { number: index + 1, selected: found?.choice || "", correct: key[index], isCorrect: found?.choice === key[index], confidence: found?.confidence || 0 };
+  });
+  return json({ code, studentName: cleanText(parsed.studentName, 80), correct, answered, total: stored.questionCount, percent: Math.round(correct / stored.questionCount * 100), details, model });
 }
 
 async function extractWords(request, env) {
@@ -190,11 +287,13 @@ async function api(request, env) {
   if (pathname === "/api/books" && request.method === "GET") return listBooks(env);
   if (pathname === "/api/ranges" && request.method === "GET") return listRanges(request, env);
   if (pathname === "/api/words" && request.method === "GET") return listWords(request, env);
+  if (pathname === "/api/forms" && request.method === "POST") return createScanForm(request, env);
   if (pathname === "/api/admin/login" && request.method === "POST") return login(request, env);
   if (pathname === "/api/admin/session" && request.method === "GET") return json({ authenticated: await isAdmin(request, env) });
   if (pathname === "/api/admin/extract" && request.method === "POST") return extractWords(request, env);
   if (pathname === "/api/admin/books" && request.method === "POST") return createBook(request, env);
   if (pathname === "/api/admin/words" && request.method === "POST") return saveWords(request, env);
+  if (pathname === "/api/admin/grade" && request.method === "POST") return gradeScanForm(request, env);
   return json({ error: "Маршрут не найден." }, 404);
 }
 
