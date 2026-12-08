@@ -47,6 +47,9 @@ try {
   assert.equal(await page.$eval("#book-select", (node) => node.selectedOptions[0].textContent), "Open English");
   assert.equal(await page.$eval("#limit-max", (node) => node.textContent), "5 доступно");
   assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 5);
+  assert.equal(await page.$$eval(".sheet-watermark", (nodes) => nodes.every((node) => node.textContent === "aliok123443")), true);
+  assert.equal((await page.$$(".sheet footer")).length, 0);
+  assert.equal(await page.$eval(".question-list", (node) => getComputedStyle(node).columnCount), "2");
   assert.deepEqual(errors, []);
   await page.$eval("#worksheet-scale", (node) => { node.value = "75"; node.dispatchEvent(new Event("input", { bubbles: true })); });
   assert.equal(await page.$eval("#scale-output", (node) => node.textContent), "75%");
@@ -54,11 +57,20 @@ try {
   assert.equal(await page.$eval("#preview-summary", (node) => node.textContent.includes("обычные интервалы")), true);
   await page.click("#compact-spaces");
   await page.$eval("#worksheet-scale", (node) => { node.value = "100"; node.dispatchEvent(new Event("input", { bubbles: true })); });
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-1440.png", fullPage: false });
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.waitForFunction(() => document.querySelector(".sheet-frame")?.getBoundingClientRect().right <= window.innerWidth + 1);
+  assert.notEqual(await page.$eval(".sheet", (node) => getComputedStyle(node).transform), "none");
+  await page.$eval("#preview-title", (node) => node.scrollIntoView());
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-390.png", fullPage: false });
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+  await page.click("label[for='mode-choice']");
+  assert.equal(await page.$eval(".option-grid", (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 4);
+  await page.$eval("#preview-title", (node) => node.scrollIntoView());
+  await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-choice-1440.png", fullPage: false });
+  await page.click("label[for='mode-fill']");
 
   await page.click("#practice-open");
   assert.equal(await page.$eval("#practice-panel", (node) => node.hidden), false);
@@ -70,7 +82,7 @@ try {
   const addedBook = `Focus ${Date.now()}`;
   await page.type("#new-book-name", addedBook);
   await page.click("#add-book");
-  await page.waitForFunction((name) => [...document.querySelectorAll("#admin-book option")].some((option) => option.textContent === name), {}, addedBook);
+  await page.waitForFunction((name) => document.querySelector("#admin-book")?.selectedOptions[0]?.textContent === name, {}, addedBook);
   assert.equal(await page.$eval("#admin-book", (node) => node.selectedOptions[0].textContent), addedBook);
 
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-admin-1440.png", fullPage: false });
