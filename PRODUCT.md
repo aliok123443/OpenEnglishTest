@@ -39,11 +39,12 @@ The product connects photo-based AI extraction, textbook page metadata, English�
 - Cloudflare Workers AI analyzes uploaded page images and proposes an English word, Russian translation, Kazakh translation, and source page number.
 - The administrator password is never embedded in browser JavaScript. Authentication is performed server-side using a Cloudflare Secret and a secure session cookie.
 - Existing multiple-choice, fill-in, shuffle, print, PDF, and adaptive A4 pagination behavior should be preserved where applicable.
+- A worksheet may combine two stored page ranges from the same book; duplicate word records are removed automatically.
 - Exact textbook/course taxonomy beyond page ranges remains an open product decision.
 
 ## Brand Commitments
 
-The existing restrained, practical, print-oriented character is established. Every generated sheet uses nearly the full printable A4 width and carries the author's mark `aliok123443` as a diagonal, lightly transparent watermark behind the content; no separate footer credit is used. Multiple-choice answers are stacked A–D beneath their own prompt so long words never drift into another question. Product UI copy may be localized; the final default interface language remains an open decision.
+The existing restrained, practical, print-oriented character is established. Every generated sheet uses nearly the full printable A4 width and carries the author's mark `aliok123443` as a page-spanning diagonal, lightly transparent watermark behind the content; no separate footer credit is used. Multiple-choice answers are stacked A–D beneath their own prompt so long words never drift into another question. Product UI copy may be localized; the final default interface language remains an open decision.
 
 ## Evidence on Hand
 
