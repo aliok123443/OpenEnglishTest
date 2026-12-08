@@ -54,10 +54,14 @@ try {
   assert.equal(await page.$eval(".question-list", (node) => getComputedStyle(node).columnCount), "2");
   await page.select("#page-range-secondary", "1");
   await page.waitForFunction(() => document.querySelector("#word-limit")?.max === "7");
-  assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 7);
-  assert.equal(await page.$eval(".sheet-header", (node) => node.textContent.includes("47–48 + 49–50")), true);
+  assert.equal(await page.$eval("#third-range-field", (node) => node.hidden), false);
+  await page.select("#page-range-third", "2");
+  await page.waitForFunction(() => document.querySelector("#word-limit")?.max === "9");
+  assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 9);
+  assert.equal(await page.$eval(".sheet-header", (node) => node.textContent.includes("47–48 + 49–50 + 51–52")), true);
   await page.select("#page-range-secondary", "");
   await page.waitForFunction(() => document.querySelector("#word-limit")?.max === "5");
+  assert.equal(await page.$eval("#third-range-field", (node) => node.hidden), true);
   assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 5);
   assert.deepEqual(errors, []);
   await page.$eval("#worksheet-scale", (node) => { node.value = "75"; node.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -76,6 +80,10 @@ try {
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-390.png", fullPage: false });
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
   await page.click("label[for='mode-choice']");
+  await page.waitForFunction(() => document.querySelector(".scan-code small")?.textContent !== "создаём код");
+  assert.equal(await page.$$eval(".fiducial", (nodes) => nodes.length), 4);
+  assert.equal(await page.$$eval(".answer-bubble", (nodes) => nodes.length), 20);
+  assert.equal(await page.$eval(".scan-qr svg", (node) => node.tagName.toLowerCase()), "svg");
   assert.equal(await page.$eval(".option-grid", (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 1);
   assert.equal(await page.$$eval(".option-grid", (nodes) => nodes.every((node) => {
     const options = [...node.children];
@@ -92,6 +100,11 @@ try {
   await page.type("#admin-password", "test-password");
   await Promise.all([page.click('#login-form button[type="submit"]'), page.waitForFunction(() => !document.querySelector("#import-workspace")?.hidden)]);
   assert.equal(await page.$eval("#import-workspace", (node) => node.hidden), false);
+  await page.click("#show-grading-tool");
+  assert.equal(await page.$eval("#grading-tool", (node) => node.hidden), false);
+  assert.equal(await page.$eval("#import-tool", (node) => node.hidden), true);
+  await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-grading-1440.png", fullPage: false });
+  await page.click("#show-import-tool");
   const addedBook = `Focus ${Date.now()}`;
   await page.type("#new-book-name", addedBook);
   await page.click("#add-book");

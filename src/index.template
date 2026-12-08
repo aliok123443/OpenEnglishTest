@@ -37,6 +37,10 @@
           <select id="page-range" disabled><option>Загрузка…</option></select>
           <label class="secondary-range-label" for="page-range-secondary">Добавить страницы</label>
           <select id="page-range-secondary" disabled><option value="">Не объединять</option></select>
+          <div id="third-range-field" class="nested-field" hidden>
+            <label class="secondary-range-label" for="page-range-third">Добавить ещё страницы</label>
+            <select id="page-range-third" disabled><option value="">Не объединять</option></select>
+          </div>
           <small id="range-note">Подключаемся к словарю</small>
         </div>
         <div class="range-control">
@@ -57,6 +61,7 @@
           <div class="range-heading"><label for="worksheet-scale">Масштаб листа</label><output id="scale-output">100%</output></div>
           <input id="worksheet-scale" type="range" min="75" max="115" step="5" value="100">
           <label class="compact-toggle" for="compact-spaces"><input id="compact-spaces" type="checkbox" checked><span><strong>Compact spaces</strong><small>Уменьшить интервалы и поместить больше слов</small></span></label>
+          <label class="compact-toggle scan-option" for="scan-ready" hidden><input id="scan-ready" type="checkbox" checked><span><strong>Автопроверка</strong><small>Bubbles, метки и QR для проверки фотографии</small></span></label>
         </div>
         <button id="shuffle-button" class="button button-secondary button-wide" type="button" disabled>Перемешать слова</button>
         <div class="action-row">
@@ -96,7 +101,7 @@
   <section class="panel" id="admin-panel" hidden aria-labelledby="admin-title">
     <header class="panel-bar">
       <button class="icon-button" data-close="admin-panel" type="button" aria-label="Закрыть">←</button>
-      <div><h2 id="admin-title">Импорт слов</h2><p>Фотографии → проверка → база</p></div>
+      <div><h2 id="admin-title">Импорт слов</h2><p id="admin-subtitle">Фотографии → проверка → база</p></div>
     </header>
     <div class="admin-shell">
       <form id="login-form" class="login-form">
@@ -105,7 +110,12 @@
         <button class="button button-primary" type="submit">Войти</button><p id="login-status" class="status" role="status"></p>
       </form>
       <div id="import-workspace" hidden>
-        <form id="extract-form" class="extract-form">
+        <div class="admin-tools" role="tablist" aria-label="Инструменты администратора">
+          <button id="show-import-tool" class="button button-secondary is-active" type="button" role="tab" aria-selected="true">Импорт слов</button>
+          <button id="show-grading-tool" class="button button-secondary" type="button" role="tab" aria-selected="false">Проверка тестов</button>
+        </div>
+        <div id="import-tool">
+          <form id="extract-form" class="extract-form">
           <div class="import-heading"><div><h3>Новая подборка</h3><p>Загрузите до 8 чётких фотографий и проверьте результат.</p></div><span id="model-label">Cloudflare AI</span></div>
           <div class="book-admin-field">
             <label for="admin-book">Книга</label>
@@ -122,11 +132,26 @@
           </label>
           <input id="page-images" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden required>
           <button id="extract-button" class="button button-primary" type="submit">Распознать слова</button><p id="import-status" class="status" role="status"></p>
-        </form>
-        <div id="review-area" hidden>
-          <div class="review-heading"><div><h3>Проверьте результат</h3><p>Исправьте ошибки перед сохранением.</p></div><button id="save-words" class="button button-primary" type="button">Сохранить</button></div>
-          <div class="table-wrap"><table><thead><tr><th>English</th><th>Русский</th><th>Қазақша</th><th>Страницы</th><th><span class="sr-only">Удалить</span></th></tr></thead><tbody id="review-rows"></tbody></table></div>
+          </form>
+          <div id="review-area" hidden>
+            <div class="review-heading"><div><h3>Проверьте результат</h3><p>Исправьте ошибки перед сохранением.</p></div><button id="save-words" class="button button-primary" type="button">Сохранить</button></div>
+            <div class="table-wrap"><table><thead><tr><th>English</th><th>Русский</th><th>Қазақша</th><th>Страницы</th><th><span class="sr-only">Удалить</span></th></tr></thead><tbody id="review-rows"></tbody></table></div>
+          </div>
         </div>
+        <section id="grading-tool" class="grading-tool" hidden aria-labelledby="grading-title">
+          <div class="import-heading"><div><h3 id="grading-title">Проверка ABCD</h3><p>Загрузите ровную фотографию всего листа. QR определит тест автоматически.</p></div><span>Workers AI</span></div>
+          <form id="grading-form" class="extract-form">
+            <label class="dropzone" for="grading-image">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 13l2-2 3 3 2-2 3 3M9 9h.01"/></svg>
+              <strong>Добавить фото бланка</strong><span id="grading-file-summary">JPG, PNG или WebP · весь лист целиком</span>
+            </label>
+            <input id="grading-image" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden required>
+            <div class="grade-code-field"><label for="grading-code">Код под QR</label><input id="grading-code" type="text" maxlength="20" placeholder="Считается автоматически"></div>
+            <button id="grade-button" class="button button-primary" type="submit">Проверить ответы</button>
+            <p id="grading-status" class="status" role="status"></p>
+          </form>
+          <div id="grading-result" class="grading-result" hidden></div>
+        </section>
       </div>
     </div>
   </section>
