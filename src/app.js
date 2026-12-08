@@ -108,13 +108,13 @@ function questionMarkup(word, index) {
   const prompt = `<div class="translation-row"><b>${index + 1}.</b><span>${escapeHtml(word.ru)} / ${escapeHtml(word.kk)}</span></div>`;
   if (state.mode === "fill") return `<li class="question">${prompt}<div class="answer-line"><span>English:</span><i></i></div></li>`;
   const options = optionsFor(word);
-  return `<li class="question">${prompt}<div class="option-grid">${options.map((option, optionIndex) => `<span class="option">○ ${LETTERS[optionIndex]}) ${escapeHtml(option.en)}</span>`).join("")}</div></li>`;
+  return `<li class="question">${prompt}<div class="option-grid">${options.map((option, optionIndex) => `<span class="option"><b>${LETTERS[optionIndex]})</b> ${escapeHtml(option.en)}</span>`).join("")}</div></li>`;
 }
 
 function pageCapacity() {
-  const base = state.mode === "choice" ? 22 : 24;
+  const base = state.mode === "choice" ? 18 : 34;
   const scaleFactor = 100 / state.scale;
-  const compactFactor = state.compact ? (state.mode === "choice" ? 1.3 : 1.25) : 1;
+  const compactFactor = state.compact ? (state.mode === "choice" ? 1.15 : 1.2) : 1;
   return Math.max(4, Math.floor(base * scaleFactor * compactFactor));
 }
 
@@ -170,7 +170,7 @@ function downloadPdf() {
       { text: [{ text: `${index + 1}.  `, bold: true }, `${word.ru} / ${word.kk}`], margin: [0, 0, 0, 2 * factor] },
       state.mode === "fill"
         ? { text: "English: ____________________", margin: [12, 0, 0, questionGap] }
-        : { text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("   "), fontSize: 7.5 * factor, margin: [12, 0, 0, questionGap] }
+        : { text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("\n"), fontSize: 8.5 * factor, lineHeight: 1.08, margin: [12, 0, 0, questionGap] }
     ]
   });
   for (let start = 0; start < state.selected.length; start += capacity) {
@@ -190,7 +190,7 @@ function downloadPdf() {
     if (start + capacity < state.selected.length) content.push({ text: "", pageBreak: "after" });
   }
   window.pdfMake.createPdf({
-    pageSize: "A4", pageMargins: [44, 42, 44, 42], defaultStyle: { font: "Roboto", fontSize: 10 * factor },
+    pageSize: "A4", pageMargins: [32, 32, 32, 34], defaultStyle: { font: "Roboto", fontSize: 10 * factor },
     styles: { title: { fontSize: 20 * factor, bold: true, margin: [0, 0, 0, 4] } }, content,
     watermark: { text: "aliok123443", color: "#2b5db5", opacity: 0.1, bold: true, angle: -55, fontSize: 54 }
   }).download(`Vocabulary_${range.pageStart}-${range.pageEnd}.pdf`);
