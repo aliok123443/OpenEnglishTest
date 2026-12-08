@@ -1,6 +1,7 @@
 const $ = (selector, scope = document) => scope.querySelector(selector);
 const $$ = (selector, scope = document) => [...scope.querySelectorAll(selector)];
 const LETTERS = ["A", "B", "C", "D"];
+const PAPER = { width: 794, height: 1123 };
 const state = {
   books: [], ranges: [], practiceRanges: [], words: [], selected: [], mode: "fill",
   scale: 100, compact: true, practice: [], practiceIndex: 0, practiceScore: 0
@@ -23,9 +24,11 @@ function currentRange(select = $("#page-range"), ranges = state.ranges) { return
 
 function populateBooks() {
   const options = state.books.map((book) => `<option value="${book.id}">${escapeHtml(book.name)}</option>`).join("");
+  const defaultBook = state.books.find((book) => Number(book.rangeCount) > 0) || state.books[0];
   for (const select of [$("#book-select"), $("#practice-book"), $("#admin-book")]) {
     select.innerHTML = options || "<option>Книг пока нет</option>";
     select.disabled = !state.books.length;
+    if (defaultBook) select.value = String(defaultBook.id);
   }
 }
 
@@ -109,9 +112,9 @@ function questionMarkup(word, index) {
 }
 
 function pageCapacity() {
-  const base = state.mode === "choice" ? 12 : 18;
+  const base = state.mode === "choice" ? 22 : 24;
   const scaleFactor = 100 / state.scale;
-  const compactFactor = state.compact ? 1.28 : 1;
+  const compactFactor = state.compact ? (state.mode === "choice" ? 1.3 : 1.25) : 1;
   return Math.max(4, Math.floor(base * scaleFactor * compactFactor));
 }
 
@@ -134,10 +137,23 @@ function renderSheets() {
     `--answer-font:${12 * factor}px`, `--option-font:${11.5 * factor}px`, `--question-gap:${10 * spacing}px`,
     `--section-gap:${17 * spacing}px`, `--micro-gap:${3 * spacing}px`
   ].join(";");
-  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet${state.compact ? " sheet--compact" : ""}" style="${sheetStyle}"><header class="sheet-header"><div><h3>Vocabulary Test</h3><span>${escapeHtml(book.name)} · Pages ${range.pageStart}–${range.pageEnd}</span></div><span>${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol><footer>by aliok123443</footer></article></div>`).join("");
+  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet sheet--${state.mode}${state.compact ? " sheet--compact" : ""}" style="${sheetStyle}"><div class="sheet-watermark" aria-hidden="true">aliok123443</div><header class="sheet-header"><div><h3>Vocabulary Test</h3><span>${escapeHtml(book.name)} · Pages ${range.pageStart}–${range.pageEnd}</span></div><span>${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list question-list--two">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol></article></div>`).join("");
   $("#preview-summary").textContent = `${state.selected.length} слов · ${state.scale}% · ${state.compact ? "compact" : "обычные интервалы"}`;
   $("#page-summary").textContent = `${pages.length} ${pages.length === 1 ? "страница" : "страницы"}`;
   $("#action-status").textContent = "Тест-лист готов";
+  requestAnimationFrame(fitPreviewSheets);
+}
+
+function fitPreviewSheets() {
+  const preview = $("#preview");
+  const available = Math.min(preview.clientWidth, PAPER.width);
+  if (!available) return;
+  const fit = available / PAPER.width;
+  $$(".sheet-frame", preview).forEach((frame) => {
+    frame.style.width = `${PAPER.width * fit}px`;
+    frame.style.height = `${PAPER.height * fit}px`;
+    frame.querySelector(".sheet").style.transform = `scale(${fit})`;
+  });
 }
 
 function downloadPdf() {
@@ -146,19 +162,37 @@ function downloadPdf() {
   const book = selectedBook();
   const factor = state.scale / 100;
   const questionGap = (state.compact ? 5 : 10) * factor;
-  const content = [
-    { text: "Vocabulary Test", style: "title" },
-    { text: `${book.name}  ·  Pages ${range.pageStart}–${range.pageEnd}  ·  ${state.selected.length} words`, color: "#53616b", margin: [0, 0, 0, 14 * factor] }
-  ];
-  state.selected.forEach((word, index) => {
-    content.push({ text: [{ text: `${index + 1}.  `, bold: true }, `${word.ru} / ${word.kk}`], margin: [0, 0, 0, 2 * factor] });
-    if (state.mode === "fill") content.push({ text: "English: __________________________________", margin: [18, 0, 0, questionGap] });
-    else content.push({ text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("     "), margin: [18, 0, 0, questionGap] });
+  const capacity = pageCapacity();
+  const content = [];
+  const questionBlock = (word, index) => ({
+    unbreakable: true,
+    stack: [
+      { text: [{ text: `${index + 1}.  `, bold: true }, `${word.ru} / ${word.kk}`], margin: [0, 0, 0, 2 * factor] },
+      state.mode === "fill"
+        ? { text: "English: ____________________", margin: [12, 0, 0, questionGap] }
+        : { text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("   "), fontSize: 7.5 * factor, margin: [12, 0, 0, questionGap] }
+    ]
   });
+  for (let start = 0; start < state.selected.length; start += capacity) {
+    const words = state.selected.slice(start, start + capacity);
+    const middle = Math.ceil(words.length / 2);
+    content.push(
+      { text: "Vocabulary Test", style: "title" },
+      { text: `${book.name}  ·  Pages ${range.pageStart}–${range.pageEnd}  ·  ${state.selected.length} words`, color: "#53616b", margin: [0, 0, 0, 14 * factor] },
+      {
+        columns: [
+          { width: "*", stack: words.slice(0, middle).map((word, index) => questionBlock(word, start + index)) },
+          { width: "*", stack: words.slice(middle).map((word, index) => questionBlock(word, start + middle + index)) }
+        ],
+        columnGap: 18
+      }
+    );
+    if (start + capacity < state.selected.length) content.push({ text: "", pageBreak: "after" });
+  }
   window.pdfMake.createPdf({
     pageSize: "A4", pageMargins: [44, 42, 44, 42], defaultStyle: { font: "Roboto", fontSize: 10 * factor },
     styles: { title: { fontSize: 20 * factor, bold: true, margin: [0, 0, 0, 4] } }, content,
-    footer: { text: "by aliok123443", margin: [44, 8], fontSize: 8, color: "#53616b" }
+    watermark: { text: "aliok123443", color: "#2b5db5", opacity: 0.1, bold: true, angle: -55, fontSize: 54 }
   }).download(`Vocabulary_${range.pageStart}-${range.pageEnd}.pdf`);
 }
 
@@ -302,4 +336,6 @@ $("#save-words").addEventListener("click", async () => {
   finally { button.disabled = false; }
 });
 
+if ("ResizeObserver" in window) new ResizeObserver(fitPreviewSheets).observe($("#preview"));
+window.addEventListener("resize", fitPreviewSheets);
 loadBooks();

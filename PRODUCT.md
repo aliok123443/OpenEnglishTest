@@ -43,7 +43,7 @@ The product connects photo-based AI extraction, textbook page metadata, Englishâ
 
 ## Brand Commitments
 
-The existing restrained, practical, print-oriented character and the `by aliok123443` credit are established product elements. Product UI copy may be localized; the final default interface language remains an open decision.
+The existing restrained, practical, print-oriented character is established. Every generated sheet carries the author's mark `aliok123443` as a diagonal, lightly transparent watermark in the reserved right-side strip; no separate footer credit is used. Product UI copy may be localized; the final default interface language remains an open decision.
 
 ## Evidence on Hand
 
