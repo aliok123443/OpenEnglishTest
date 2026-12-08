@@ -35,6 +35,8 @@
         <div class="field">
           <label for="page-range">Страницы</label>
           <select id="page-range" disabled><option>Загрузка…</option></select>
+          <label class="secondary-range-label" for="page-range-secondary">Добавить страницы</label>
+          <select id="page-range-secondary" disabled><option value="">Не объединять</option></select>
           <small id="range-note">Подключаемся к словарю</small>
         </div>
         <div class="range-control">

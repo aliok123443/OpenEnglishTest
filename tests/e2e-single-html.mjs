@@ -44,12 +44,21 @@ try {
   }
 
   assert.equal(await page.$eval("#page-range", (node) => node.selectedOptions[0].textContent.includes("47–48")), true);
+  assert.equal(await page.$eval("#page-range-secondary", (node) => node.options[0].textContent), "Не объединять");
   assert.equal(await page.$eval("#book-select", (node) => node.selectedOptions[0].textContent), "Open English");
   assert.equal(await page.$eval("#limit-max", (node) => node.textContent), "5 доступно");
   assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 5);
   assert.equal(await page.$$eval(".sheet-watermark", (nodes) => nodes.every((node) => node.textContent === "aliok123443")), true);
+  assert.equal(await page.$eval(".sheet-watermark", (node) => getComputedStyle(node).fontSize), "150px");
   assert.equal((await page.$$(".sheet footer")).length, 0);
   assert.equal(await page.$eval(".question-list", (node) => getComputedStyle(node).columnCount), "2");
+  await page.select("#page-range-secondary", "1");
+  await page.waitForFunction(() => document.querySelector("#word-limit")?.max === "7");
+  assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 7);
+  assert.equal(await page.$eval(".sheet-header", (node) => node.textContent.includes("47–48 + 49–50")), true);
+  await page.select("#page-range-secondary", "");
+  await page.waitForFunction(() => document.querySelector("#word-limit")?.max === "5");
+  assert.equal(await page.$$eval(".question", (nodes) => nodes.length), 5);
   assert.deepEqual(errors, []);
   await page.$eval("#worksheet-scale", (node) => { node.value = "75"; node.dispatchEvent(new Event("input", { bubbles: true })); });
   assert.equal(await page.$eval("#scale-output", (node) => node.textContent), "75%");
