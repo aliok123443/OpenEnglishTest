@@ -187,21 +187,22 @@ input[type="range"] { width: 100%; height: 40px; margin: 5px 0 0; accent-color: 
 .empty-preview span { color: var(--color-rule-2); font-family: var(--font-display); font-size: clamp(3rem, 8vw, 7rem); font-weight: 700; letter-spacing: -.04em; }
 .empty-preview p { margin-top: 8px; }
 .sheet-frame { width: min(100%, 794px); max-width: 100%; height: 1123px; }
-.sheet { --title-font: 22px; --meta-font: 12px; --question-font: 13px; --answer-font: 12px; --option-font: 11.5px; --question-gap: 10px; --section-gap: 17px; --micro-gap: 3px; position: relative; width: 794px; height: 1123px; padding: 49px 53px 57px; overflow: hidden; background: white; color: #17212b; outline: 1px solid var(--color-rule); transform-origin: top left; }
+.sheet { --title-font: 22px; --meta-font: 12px; --question-font: 13px; --answer-font: 12px; --option-font: 11px; --question-gap: 10px; --section-gap: 17px; --micro-gap: 3px; position: relative; width: 794px; height: 1123px; padding: 38px 42px 44px; overflow: hidden; background: white; color: #17212b; outline: 1px solid var(--color-rule); transform-origin: top left; }
 .sheet > :not(.sheet-watermark) { position: relative; z-index: 1; }
-.sheet-header { display: flex; justify-content: space-between; align-items: start; max-width: 82%; padding-bottom: 13px; border-bottom: 2px solid #17212b; }
+.sheet-header { display: flex; justify-content: space-between; align-items: start; width: 100%; padding-bottom: 11px; border-bottom: 2px solid #17212b; }
 .sheet-header h3 { font-size: var(--title-font); }
 .sheet-header span { color: #596773; font-size: var(--meta-font); }
-.student-lines { display: grid; grid-template-columns: auto 2fr auto 1fr; gap: 8px; align-items: end; max-width: 82%; margin-top: var(--question-gap); font-size: var(--meta-font); }
+.student-lines { display: grid; grid-template-columns: auto 2fr auto 1fr; gap: 8px; align-items: end; width: 100%; margin-top: var(--question-gap); font-size: var(--meta-font); }
 .student-lines i { height: 18px; border-bottom: 1px solid #17212b; }
-.question-list { display: grid; gap: var(--question-gap); max-width: 82%; margin: var(--section-gap) 0 0; padding: 0; list-style: none; }
-.question-list--two { display: block; column-count: 2; column-gap: 20px; column-fill: balance; }
+.question-list { display: grid; gap: var(--question-gap); width: 100%; margin: var(--section-gap) 0 0; padding: 0; list-style: none; }
+.question-list--two { display: block; column-count: 2; column-gap: 28px; column-fill: balance; }
 .question-list--two .question { margin-bottom: var(--question-gap); break-inside: avoid-column; page-break-inside: avoid; }
 .translation-row { display: grid; grid-template-columns: 24px 1fr; gap: 5px; font-size: var(--question-font); line-height: 1.28; }
 .answer-line { display: flex; gap: 7px; margin: var(--micro-gap) 0 0 29px; font-size: var(--answer-font); }
 .answer-line i { flex: 1; max-width: 70%; border-bottom: 1px solid #17212b; }
 .option-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--micro-gap) 10px; margin: var(--micro-gap) 0 0 29px; font-size: var(--option-font); }
-.sheet--choice .option-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-left: 29px; }
+.sheet--choice .option-grid { grid-template-columns: 1fr; gap: 1px; margin-left: 29px; line-height: 1.16; }
+.sheet--choice .option b { display: inline-block; min-width: 20px; }
 .option { min-width: 0; overflow-wrap: anywhere; }
 .sheet-watermark { position: absolute; z-index: 0; top: 50%; right: -1%; color: #2b5db5; font-family: var(--font-display); font-size: clamp(40px, 5vw, 56px); font-weight: 700; letter-spacing: -.03em; opacity: .1; white-space: nowrap; transform: translateY(-50%) rotate(-55deg); transform-origin: center; pointer-events: none; user-select: none; }
 
@@ -619,13 +620,13 @@ function questionMarkup(word, index) {
   const prompt = `<div class="translation-row"><b>${index + 1}.</b><span>${escapeHtml(word.ru)} / ${escapeHtml(word.kk)}</span></div>`;
   if (state.mode === "fill") return `<li class="question">${prompt}<div class="answer-line"><span>English:</span><i></i></div></li>`;
   const options = optionsFor(word);
-  return `<li class="question">${prompt}<div class="option-grid">${options.map((option, optionIndex) => `<span class="option">○ ${LETTERS[optionIndex]}) ${escapeHtml(option.en)}</span>`).join("")}</div></li>`;
+  return `<li class="question">${prompt}<div class="option-grid">${options.map((option, optionIndex) => `<span class="option"><b>${LETTERS[optionIndex]})</b> ${escapeHtml(option.en)}</span>`).join("")}</div></li>`;
 }
 
 function pageCapacity() {
-  const base = state.mode === "choice" ? 22 : 24;
+  const base = state.mode === "choice" ? 18 : 34;
   const scaleFactor = 100 / state.scale;
-  const compactFactor = state.compact ? (state.mode === "choice" ? 1.3 : 1.25) : 1;
+  const compactFactor = state.compact ? (state.mode === "choice" ? 1.15 : 1.2) : 1;
   return Math.max(4, Math.floor(base * scaleFactor * compactFactor));
 }
 
@@ -681,7 +682,7 @@ function downloadPdf() {
       { text: [{ text: `${index + 1}.  `, bold: true }, `${word.ru} / ${word.kk}`], margin: [0, 0, 0, 2 * factor] },
       state.mode === "fill"
         ? { text: "English: ____________________", margin: [12, 0, 0, questionGap] }
-        : { text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("   "), fontSize: 7.5 * factor, margin: [12, 0, 0, questionGap] }
+        : { text: optionsFor(word).map((item, itemIndex) => `${LETTERS[itemIndex]}) ${item.en}`).join("\n"), fontSize: 8.5 * factor, lineHeight: 1.08, margin: [12, 0, 0, questionGap] }
     ]
   });
   for (let start = 0; start < state.selected.length; start += capacity) {
@@ -701,7 +702,7 @@ function downloadPdf() {
     if (start + capacity < state.selected.length) content.push({ text: "", pageBreak: "after" });
   }
   window.pdfMake.createPdf({
-    pageSize: "A4", pageMargins: [44, 42, 44, 42], defaultStyle: { font: "Roboto", fontSize: 10 * factor },
+    pageSize: "A4", pageMargins: [32, 32, 32, 34], defaultStyle: { font: "Roboto", fontSize: 10 * factor },
     styles: { title: { fontSize: 20 * factor, bold: true, margin: [0, 0, 0, 4] } }, content,
     watermark: { text: "aliok123443", color: "#2b5db5", opacity: 0.1, bold: true, angle: -55, fontSize: 54 }
   }).download(`Vocabulary_${range.pageStart}-${range.pageEnd}.pdf`);

@@ -67,7 +67,11 @@ try {
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-390.png", fullPage: false });
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
   await page.click("label[for='mode-choice']");
-  assert.equal(await page.$eval(".option-grid", (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 4);
+  assert.equal(await page.$eval(".option-grid", (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 1);
+  assert.equal(await page.$$eval(".option-grid", (nodes) => nodes.every((node) => {
+    const options = [...node.children];
+    return options.length === 4 && options.every((option, index) => index === 0 || option.offsetTop > options[index - 1].offsetTop);
+  })), true);
   await page.$eval("#preview-title", (node) => node.scrollIntoView());
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-choice-1440.png", fullPage: false });
   await page.click("label[for='mode-fill']");
