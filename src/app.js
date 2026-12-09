@@ -5,10 +5,9 @@ const PAPER = { width: 794, height: 1123 };
 const state = {
   books: [], ranges: [], practiceRanges: [], words: [], selected: [], mode: "fill",
   scale: 100, compact: true, scanReady: true, practice: [], practiceIndex: 0, practiceScore: 0,
-  choiceOptions: new Map(), selectionSignature: "", formCode: "", formSignature: "", formRegistration: null
+  choiceOptions: new Map(), selectionSignature: "", gradingScans: []
 };
 let wordLoadId = 0;
-let formRegistrationTimer = 0;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
@@ -126,8 +125,6 @@ function updateSelection(randomize = false) {
   const signature = selected.map((word) => word.id).join(":");
   if (randomize || signature !== state.selectionSignature) {
     state.choiceOptions.clear();
-    state.formCode = "";
-    state.formSignature = "";
     state.selectionSignature = signature;
   }
   state.selected = selected;
@@ -178,59 +175,93 @@ function scanGuidesMarkup() {
   return `<div class="scan-guides" aria-hidden="true"><i class="fiducial fiducial--tl"></i><i class="fiducial fiducial--tr"></i><i class="fiducial fiducial--bl"></i><i class="fiducial fiducial--br"></i><i class="measure-edge measure-edge--top"></i><i class="measure-edge measure-edge--right"></i><i class="measure-edge measure-edge--bottom"></i><i class="measure-edge measure-edge--left"></i><i class="scan-safe-zone"></i></div>`;
 }
 
-function qrSvg(code) {
-  if (!code || typeof window.qrcode !== "function") return "";
-  const qr = window.qrcode(0, "M");
-  qr.addData(`VS1:${code}`);
+function qrSvg(payload, level = "M") {
+  if (!payload || typeof window.qrcode !== "function") return "";
+  const qr = window.qrcode(0, level);
+  qr.addData(payload);
   qr.make();
   return qr.createSvgTag(2, 0);
 }
 
-function qrDataUrl(code) {
-  if (!code || typeof window.qrcode !== "function") return "";
-  const qr = window.qrcode(0, "M");
-  qr.addData(`VS1:${code}`);
-  qr.make();
-  return qr.createDataURL(3, 0);
+function testIdentifier() {
+  const source = `${state.selectionSignature}|${currentAnswerKey()}|${worksheetPagesLabel()}`;
+  let hash = 2166136261;
+  for (let index = 0; index < source.length; index += 1) hash = Math.imul(hash ^ source.charCodeAt(index), 16777619);
+  return (hash >>> 0).toString(36).toUpperCase().padStart(7, "0");
 }
 
-function renderQrElements() {
-  $$(".scan-code").forEach((node) => {
-    node.querySelector(".scan-qr").innerHTML = qrSvg(state.formCode);
-    node.querySelector("small").textContent = state.formCode || "создаём код";
+function bytesToBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
+}
+
+function base64UrlToBytes(value) {
+  const padded = value.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+}
+
+function pageByte(value, maximum) {
+  return Math.max(0, Math.min(255, Math.round(value / maximum * 255)));
+}
+
+function encodePageInfo(sheet, pageIndex, pageCount, startNumber) {
+  const sheetRect = sheet.getBoundingClientRect();
+  const scale = sheetRect.width / PAPER.width;
+  const relativeRect = (node) => {
+    const rect = node.getBoundingClientRect();
+    return {
+      x: (rect.left - sheetRect.left) / scale, y: (rect.top - sheetRect.top) / scale,
+      width: rect.width / scale, height: rect.height / scale
+    };
+  };
+  const pageQr = relativeRect($(".page-info-qr", sheet));
+  const bubbles = $$(".answer-bubble", sheet).map(relativeRect);
+  const code = testIdentifier();
+  const codeBytes = [...code].map((character) => character.charCodeAt(0));
+  const bytes = [
+    1, pageIndex, pageCount, (startNumber >> 8) & 255, startNumber & 255, bubbles.length / 4, codeBytes.length,
+    pageByte(pageQr.x, PAPER.width), pageByte(pageQr.y, PAPER.height),
+    pageByte(pageQr.width, PAPER.width), pageByte(pageQr.height, PAPER.height), ...codeBytes
+  ];
+  for (const bubble of bubbles) {
+    const x = Math.max(0, Math.min(4095, Math.round((bubble.x + bubble.width / 2) / PAPER.width * 4095)));
+    const y = Math.max(0, Math.min(4095, Math.round((bubble.y + bubble.height / 2) / PAPER.height * 4095)));
+    bytes.push(x >> 4, ((x & 15) << 4) | (y >> 8), y & 255);
+  }
+  return `VSP1|${bytesToBase64Url(Uint8Array.from(bytes))}`;
+}
+
+function decodePageInfo(payload) {
+  if (!payload?.startsWith("VSP1|")) return null;
+  const bytes = base64UrlToBytes(payload.slice(5));
+  if (bytes[0] !== 1 || bytes.length < 12) return null;
+  const codeLength = bytes[6];
+  const code = String.fromCharCode(...bytes.slice(11, 11 + codeLength));
+  const points = [];
+  for (let index = 11 + codeLength; index + 2 < bytes.length; index += 3) {
+    const x = (bytes[index] << 4) | (bytes[index + 1] >> 4);
+    const y = ((bytes[index + 1] & 15) << 8) | bytes[index + 2];
+    points.push({ x: x / 4095 * PAPER.width, y: y / 4095 * PAPER.height });
+  }
+  return {
+    pageIndex: bytes[1], pageCount: bytes[2], startNumber: (bytes[3] << 8) | bytes[4], questionCount: bytes[5], code,
+    qr: { x: bytes[7] / 255 * PAPER.width, y: bytes[8] / 255 * PAPER.height, width: bytes[9] / 255 * PAPER.width, height: bytes[10] / 255 * PAPER.height },
+    points
+  };
+}
+
+function renderMachineCodes(perPage, pageCount) {
+  const code = testIdentifier();
+  const keyPayload = `VSK1|${code}|${currentAnswerKey()}`;
+  $$(".sheet--scan").forEach((sheet, pageIndex) => {
+    $(".key-qr", sheet).innerHTML = qrSvg(keyPayload, "M");
+    const startNumber = pageIndex * perPage + 1;
+    const pagePayload = encodePageInfo(sheet, pageIndex, pageCount, startNumber);
+    $(".page-info-qr", sheet).innerHTML = qrSvg(pagePayload, "L");
+    sheet.dataset.pageInfo = pagePayload;
+    sheet.dataset.answerKey = keyPayload;
   });
-}
-
-async function ensureScanForm(layout = worksheetLayout()) {
-  if (state.mode !== "choice" || !state.scanReady || !state.selected.length) return "";
-  const answerKey = currentAnswerKey();
-  const signature = `${answerKey}|${layout.columns}|${state.scale}|${state.compact}`;
-  if (state.formCode && state.formSignature === signature) return state.formCode;
-  if (state.formRegistration?.signature === signature) return state.formRegistration.promise;
-  state.formCode = "";
-  state.formSignature = signature;
-  renderQrElements();
-  const promise = requestJson("/api/forms", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ answerKey, layout: { columns: layout.columns, scale: state.scale, compact: state.compact } })
-  }).then((data) => {
-    if (state.formSignature === signature) {
-      state.formCode = data.code;
-      renderQrElements();
-    }
-    return data.code;
-  }).catch((error) => {
-    if (state.formSignature === signature) $("#action-status").textContent = `Лист готов, но QR не создан: ${error.message}`;
-    return "";
-  });
-  state.formRegistration = { signature, promise };
-  return promise;
-}
-
-function scheduleScanForm(layout) {
-  clearTimeout(formRegistrationTimer);
-  if (state.mode !== "choice" || !state.scanReady) return;
-  formRegistrationTimer = setTimeout(() => ensureScanForm(layout), 350);
 }
 
 function renderSheets() {
@@ -257,12 +288,14 @@ function renderSheets() {
   ].join(";");
   const scanClass = state.mode === "choice" && state.scanReady ? " sheet--scan" : "";
   const columnClass = ` sheet--columns-${layout.columns}`;
-  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet sheet--${state.mode}${state.compact ? " sheet--compact" : ""}${scanClass}${columnClass}" style="${sheetStyle}">${scanGuidesMarkup()}<div class="sheet-watermark" aria-hidden="true">aliok123443</div>${scanClass ? `<div class="scan-code"><div class="scan-qr">${qrSvg(state.formCode)}</div><small>${escapeHtml(state.formCode || "создаём код")}</small></div>` : ""}<header class="sheet-header"><div><h3>Vocabulary Test</h3><span>${escapeHtml(book.name)} · Pages ${pagesLabel}</span></div><span class="sheet-page-count">${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines${scanClass ? " student-lines--scan" : ""}"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list question-list--dynamic">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol></article></div>`).join("");
+  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet sheet--${state.mode}${state.compact ? " sheet--compact" : ""}${scanClass}${columnClass}" style="${sheetStyle}">${scanGuidesMarkup()}<div class="sheet-watermark" aria-hidden="true">aliok123443</div>${scanClass ? `<div class="scan-code-zone" aria-label="Машиночитаемые данные листа"><div class="machine-code"><strong>КЛЮЧ</strong><div class="machine-qr key-qr"></div></div><div class="machine-code"><strong>PAGE INFO</strong><div class="machine-qr page-info-qr"></div></div></div>` : ""}<header class="sheet-header"><div><h3>Vocabulary Test</h3><span>${escapeHtml(book.name)} · Pages ${pagesLabel}</span></div><span class="sheet-page-count">${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines${scanClass ? " student-lines--scan" : ""}"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list question-list--dynamic">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol></article></div>`).join("");
   $("#preview-summary").textContent = `${state.selected.length} слов · ${state.scale}% · ${state.compact ? "compact" : "обычные интервалы"}${state.mode === "choice" ? ` · ${layout.columns} колонки` : ""}`;
   $("#page-summary").textContent = `${pages.length} ${pages.length === 1 ? "страница" : "страницы"}`;
   $("#action-status").textContent = "Тест-лист готов";
-  requestAnimationFrame(fitPreviewSheets);
-  scheduleScanForm(layout);
+  requestAnimationFrame(() => {
+    fitPreviewSheets();
+    if (scanClass) renderMachineCodes(perPage, pages.length);
+  });
 }
 
 function fitPreviewSheets() {
@@ -279,10 +312,14 @@ function fitPreviewSheets() {
 
 async function downloadPdf() {
   if (!window.pdfMake || !state.selected.length) return;
+  if (state.mode === "choice" && state.scanReady) {
+    $("#action-status").textContent = "Для точных координат выберите «Печать», затем «Сохранить как PDF».";
+    window.print();
+    return;
+  }
   const book = selectedBook();
   const pagesLabel = worksheetPagesLabel();
   const layout = worksheetLayout();
-  await ensureScanForm(layout);
   const factor = state.scale / 100;
   const questionGap = (state.compact ? 5 : 10) * factor;
   const capacity = pageCapacity(layout);
@@ -306,9 +343,7 @@ async function downloadPdf() {
         stack: words.slice(columnStart, columnStart + perColumn).map((word, index) => questionBlock(word, start + columnStart + index))
       };
     });
-    const qrImage = state.mode === "choice" && state.scanReady ? qrDataUrl(state.formCode) : "";
     content.push(
-      ...(qrImage ? [{ image: qrImage, width: 48, absolutePosition: { x: 513, y: 24 } }, { text: state.formCode, fontSize: 6, absolutePosition: { x: 511, y: 74 } }] : []),
       { text: "Vocabulary Test", style: "title" },
       { text: `${book.name}  ·  Pages ${pagesLabel}  ·  ${state.selected.length} words`, color: "#53616b", margin: [0, 0, 0, 7 * factor] },
       { text: "Name: ______________________________", fontSize: 8, margin: [0, 0, 0, 9 * factor] },
@@ -319,18 +354,10 @@ async function downloadPdf() {
     );
     if (start + capacity < state.selected.length) content.push({ text: "", pageBreak: "after" });
   }
-  const scanBackground = state.mode === "choice" && state.scanReady ? () => ({
-    canvas: [
-      { type: "rect", x: 11, y: 11, w: 10, h: 10, color: "#111111" },
-      { type: "rect", x: 574, y: 11, w: 10, h: 10, color: "#111111" },
-      { type: "rect", x: 11, y: 821, w: 10, h: 10, color: "#111111" },
-      { type: "rect", x: 574, y: 821, w: 10, h: 10, color: "#111111" }
-    ]
-  }) : undefined;
   window.pdfMake.createPdf({
     pageSize: "A4", pageMargins: [32, 32, 32, 34], defaultStyle: { font: "Roboto", fontSize: 10 * factor },
-    styles: { title: { fontSize: 20 * factor, bold: true, margin: [0, 0, 0, 4] } }, content, background: scanBackground,
-    watermark: { text: "aliok123443", color: "#2b5db5", opacity: 0.065, bold: true, angle: -55, fontSize: 112 }
+    styles: { title: { fontSize: 20 * factor, bold: true, margin: [0, 0, 0, 4] } }, content,
+    watermark: { text: "aliok123443", color: "#204f9d", opacity: 0.1, bold: true, angle: -55, fontSize: 112 }
   }).download(`Vocabulary_${pagesLabel.replaceAll(" + ", "_")}.pdf`);
 }
 
@@ -404,10 +431,9 @@ function showAdminTool(tool) {
   $("#admin-subtitle").textContent = grading ? "Фото → QR → оценка" : "Фотографии → проверка → база";
 }
 
-async function readQrFromImage(file) {
-  if (!file || typeof window.jsQR !== "function") return "";
+async function imageDataFromFile(file) {
   const bitmap = await createImageBitmap(file);
-  const maximum = 1800;
+  const maximum = 2400;
   const scale = Math.min(1, maximum / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -415,16 +441,176 @@ async function readQrFromImage(file) {
   const context = canvas.getContext("2d", { willReadFrequently: true });
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-  const result = window.jsQR(pixels.data, pixels.width, pixels.height, { inversionAttempts: "attemptBoth" });
-  const match = result?.data?.match(/^VS1:([A-Z0-9]{6,20})$/i);
-  return match ? match[1].toUpperCase() : "";
+  return context.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-function renderGradingResult(data) {
-  const name = data.studentName ? `<p>Ученик: <strong>${escapeHtml(data.studentName)}</strong></p>` : "";
-  const details = data.details.map((item) => `<span class="${item.isCorrect ? "" : "is-wrong"}">${item.number}: ${escapeHtml(item.selected || "—")} / ${item.correct}</span>`).join("");
-  $("#grading-result").innerHTML = `<div class="grading-score"><strong>${data.percent}%</strong><span>${data.correct} из ${data.total} · отмечено ${data.answered}</span></div>${name}<p>Код бланка: ${escapeHtml(data.code)}</p><div class="grading-details">${details}</div>`;
+function readAllQrCodes(imageData) {
+  if (typeof window.jsQR !== "function") return [];
+  const working = new Uint8ClampedArray(imageData.data);
+  const found = [];
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const result = window.jsQR(working, imageData.width, imageData.height, { inversionAttempts: "attemptBoth" });
+    if (!result || found.some((item) => item.data === result.data)) break;
+    found.push(result);
+    const corners = Object.values(result.location);
+    const minX = Math.max(0, Math.floor(Math.min(...corners.map((point) => point.x)) - 2));
+    const maxX = Math.min(imageData.width - 1, Math.ceil(Math.max(...corners.map((point) => point.x)) + 2));
+    const minY = Math.max(0, Math.floor(Math.min(...corners.map((point) => point.y)) - 2));
+    const maxY = Math.min(imageData.height - 1, Math.ceil(Math.max(...corners.map((point) => point.y)) + 2));
+    for (let y = minY; y <= maxY; y += 1) for (let x = minX; x <= maxX; x += 1) {
+      const offset = (y * imageData.width + x) * 4;
+      working[offset] = 255; working[offset + 1] = 255; working[offset + 2] = 255; working[offset + 3] = 255;
+    }
+  }
+  return found;
+}
+
+function decodeAnswerKey(payload) {
+  const match = payload?.match(/^VSK1\|([A-Z0-9]{6,20})\|([ABCD]{1,200})$/);
+  return match ? { code: match[1], answers: match[2] } : null;
+}
+
+function solveLinearSystem(matrix, values) {
+  const size = values.length;
+  const augmented = matrix.map((row, index) => [...row, values[index]]);
+  for (let column = 0; column < size; column += 1) {
+    let pivot = column;
+    for (let row = column + 1; row < size; row += 1) if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])) pivot = row;
+    [augmented[column], augmented[pivot]] = [augmented[pivot], augmented[column]];
+    const divisor = augmented[column][column];
+    if (Math.abs(divisor) < 1e-9) throw new Error("Не удалось выровнять перспективу листа.");
+    for (let index = column; index <= size; index += 1) augmented[column][index] /= divisor;
+    for (let row = 0; row < size; row += 1) {
+      if (row === column) continue;
+      const factor = augmented[row][column];
+      for (let index = column; index <= size; index += 1) augmented[row][index] -= factor * augmented[column][index];
+    }
+  }
+  return augmented.map((row) => row[size]);
+}
+
+function homographyFromQr(pageInfo, qrResult) {
+  const source = [
+    { x: pageInfo.qr.x, y: pageInfo.qr.y },
+    { x: pageInfo.qr.x + pageInfo.qr.width, y: pageInfo.qr.y },
+    { x: pageInfo.qr.x + pageInfo.qr.width, y: pageInfo.qr.y + pageInfo.qr.height },
+    { x: pageInfo.qr.x, y: pageInfo.qr.y + pageInfo.qr.height }
+  ];
+  const destination = [qrResult.location.topLeftCorner, qrResult.location.topRightCorner, qrResult.location.bottomRightCorner, qrResult.location.bottomLeftCorner];
+  const matrix = [];
+  const values = [];
+  source.forEach((point, index) => {
+    const target = destination[index];
+    matrix.push([point.x, point.y, 1, 0, 0, 0, -target.x * point.x, -target.x * point.y]); values.push(target.x);
+    matrix.push([0, 0, 0, point.x, point.y, 1, -target.y * point.x, -target.y * point.y]); values.push(target.y);
+  });
+  return solveLinearSystem(matrix, values);
+}
+
+function transformPoint(matrix, point) {
+  const divisor = matrix[6] * point.x + matrix[7] * point.y + 1;
+  return { x: (matrix[0] * point.x + matrix[1] * point.y + matrix[2]) / divisor, y: (matrix[3] * point.x + matrix[4] * point.y + matrix[5]) / divisor };
+}
+
+function locateFiducial(imageData, predicted, markerSize, cornerIndex) {
+  const half = Math.max(2, markerSize / 2);
+  const step = Math.max(1, Math.floor(markerSize / 4));
+  let best = { x: predicted.x, y: predicted.y, score: -Infinity };
+  const right = cornerIndex === 1 || cornerIndex === 2;
+  const bottom = cornerIndex >= 2;
+  const startX = right ? imageData.width * 0.62 : half;
+  const endX = right ? imageData.width - half : imageData.width * 0.38;
+  const startY = bottom ? imageData.height * 0.7 : half;
+  const endY = bottom ? imageData.height - half : imageData.height * 0.3;
+  for (let centerY = startY; centerY <= endY; centerY += step) {
+    for (let centerX = startX; centerX <= endX; centerX += step) {
+      let inner = 0; let innerCount = 0; let ring = 0; let ringCount = 0;
+      const extent = Math.ceil(half * 1.8);
+      for (let y = -extent; y <= extent; y += 2) for (let x = -extent; x <= extent; x += 2) {
+        const absoluteX = Math.round(centerX + x); const absoluteY = Math.round(centerY + y);
+        const offset = (absoluteY * imageData.width + absoluteX) * 4;
+        const darkness = 1 - (imageData.data[offset] * 0.2126 + imageData.data[offset + 1] * 0.7152 + imageData.data[offset + 2] * 0.0722) / 255;
+        if (Math.abs(x) <= half && Math.abs(y) <= half) { inner += darkness; innerCount += 1; }
+        else { ring += darkness; ringCount += 1; }
+      }
+      const score = inner / innerCount - ring / ringCount * 0.55;
+      if (score > best.score) best = { x: centerX, y: centerY, score };
+    }
+  }
+  if (best.score < 0.24) throw new Error("Не найдены четыре угловые метки. Сфотографируйте весь лист целиком.");
+  return best;
+}
+
+function refineHomographyWithFiducials(imageData, roughMatrix) {
+  const source = [{ x: 19, y: 19 }, { x: 775, y: 19 }, { x: 775, y: 1104 }, { x: 19, y: 1104 }];
+  const center = transformPoint(roughMatrix, { x: 397, y: 561 });
+  const markerEdge = transformPoint(roughMatrix, { x: 409, y: 561 });
+  const markerSize = Math.max(5, Math.hypot(markerEdge.x - center.x, markerEdge.y - center.y));
+  const destination = source.map((point, index) => locateFiducial(imageData, transformPoint(roughMatrix, point), markerSize, index));
+  const matrix = [];
+  const values = [];
+  source.forEach((point, index) => {
+    const target = destination[index];
+    matrix.push([point.x, point.y, 1, 0, 0, 0, -target.x * point.x, -target.x * point.y]); values.push(target.x);
+    matrix.push([0, 0, 0, point.x, point.y, 1, -target.y * point.x, -target.y * point.y]); values.push(target.y);
+  });
+  return solveLinearSystem(matrix, values);
+}
+
+function bubbleFillProbability(imageData, matrix, pagePoint) {
+  const center = transformPoint(matrix, pagePoint);
+  const edgeX = transformPoint(matrix, { x: pagePoint.x + 5, y: pagePoint.y });
+  const edgeY = transformPoint(matrix, { x: pagePoint.x, y: pagePoint.y + 5 });
+  const radius = Math.max(3, (Math.hypot(edgeX.x - center.x, edgeX.y - center.y) + Math.hypot(edgeY.x - center.x, edgeY.y - center.y)) / 2);
+  let innerDark = 0; let innerCount = 0; let background = 0; let backgroundCount = 0;
+  const extent = Math.ceil(radius * 2.4);
+  for (let offsetY = -extent; offsetY <= extent; offsetY += 1) for (let offsetX = -extent; offsetX <= extent; offsetX += 1) {
+    const distance = Math.hypot(offsetX, offsetY);
+    const x = Math.round(center.x + offsetX); const y = Math.round(center.y + offsetY);
+    if (x < 0 || y < 0 || x >= imageData.width || y >= imageData.height) continue;
+    const pixel = (y * imageData.width + x) * 4;
+    const luminance = (imageData.data[pixel] * 0.2126 + imageData.data[pixel + 1] * 0.7152 + imageData.data[pixel + 2] * 0.0722) / 255;
+    if (distance <= radius * 0.58) { innerDark += 1 - luminance; innerCount += 1; }
+    else if (distance >= radius * 1.45 && distance <= radius * 2.2) { background += luminance; backgroundCount += 1; }
+  }
+  const darkness = innerCount ? innerDark / innerCount : 0;
+  const localLight = backgroundCount ? background / backgroundCount : 1;
+  return Math.max(0, Math.min(1, (darkness - (1 - localLight) * 0.35 - 0.06) / 0.52));
+}
+
+async function compileSheetScan(file) {
+  const imageData = await imageDataFromFile(file);
+  const codes = readAllQrCodes(imageData);
+  const keyResult = codes.find((item) => item.data.startsWith("VSK1|"));
+  const pageResult = codes.find((item) => item.data.startsWith("VSP1|"));
+  const key = decodeAnswerKey(keyResult?.data);
+  const pageInfo = decodePageInfo(pageResult?.data);
+  if (!key) throw new Error("Сначала не удалось прочитать QR «КЛЮЧ». Снимите специальный участок крупнее и чётче.");
+  if (!pageInfo) throw new Error("QR «PAGE INFO» не прочитан. На фото должен быть виден весь специальный участок.");
+  if (key.code !== pageInfo.code) throw new Error("КЛЮЧ и PAGE INFO относятся к разным тестам.");
+  if (pageInfo.points.length !== pageInfo.questionCount * 4) throw new Error("PAGE INFO содержит неполные координаты кружков.");
+  const roughMatrix = homographyFromQr(pageInfo, pageResult);
+  const matrix = refineHomographyWithFiducials(imageData, roughMatrix);
+  const details = [];
+  for (let questionIndex = 0; questionIndex < pageInfo.questionCount; questionIndex += 1) {
+    const probabilities = pageInfo.points.slice(questionIndex * 4, questionIndex * 4 + 4).map((point) => bubbleFillProbability(imageData, matrix, point));
+    const ranked = probabilities.map((probability, index) => ({ probability, index })).sort((a, b) => b.probability - a.probability);
+    const confident = ranked[0].probability >= 0.58 && ranked[0].probability - ranked[1].probability >= 0.12;
+    const number = pageInfo.startNumber + questionIndex;
+    const selected = confident ? LETTERS[ranked[0].index] : "";
+    details.push({ number, selected, correct: key.answers[number - 1] || "", probability: ranked[0].probability, probabilities });
+  }
+  return { code: key.code, key: key.answers, pageInfo, details };
+}
+
+function renderGradingResult(scan) {
+  const calibratedDetails = scan.details.map((item) => ({ ...item, selected: item.probability >= 0.62 ? item.selected : "" }));
+  const answered = calibratedDetails.filter((item) => item.selected).length;
+  const correct = calibratedDetails.filter((item) => item.selected === item.correct).length;
+  const total = calibratedDetails.length;
+  const percent = total ? Math.round(correct / total * 100) : 0;
+  const details = calibratedDetails.map((item) => `<span class="${item.selected === item.correct ? "" : "is-wrong"}">${item.number}: ${escapeHtml(item.selected || "—")} / ${item.correct} · ${Math.round(item.probability * 100)}%</span>`).join("");
+  $("#grading-result").innerHTML = `<div class="grading-score"><strong>${percent}%</strong><span>${correct} из ${total} · уверенно отмечено ${answered}</span></div><p>Код теста: ${escapeHtml(scan.code)} · страница ${scan.pageInfo.pageIndex + 1} из ${scan.pageInfo.pageCount}</p><p>Расчёт выполнен локально на этом устройстве.</p><div class="grading-details">${details}</div>`;
   $("#grading-result").hidden = false;
 }
 
@@ -450,7 +636,7 @@ $("#worksheet-scale").addEventListener("input", (event) => { state.scale = Numbe
 $("#compact-spaces").addEventListener("change", (event) => { state.compact = event.target.checked; renderSheets(); });
 $("#scan-ready").addEventListener("change", (event) => { state.scanReady = event.target.checked; renderSheets(); });
 $("#shuffle-button").addEventListener("click", () => updateSelection(true));
-$("#print-button").addEventListener("click", async () => { await ensureScanForm(); window.print(); });
+$("#print-button").addEventListener("click", () => window.print());
 $("#pdf-button").addEventListener("click", downloadPdf);
 $("#practice-open").addEventListener("click", () => openPanel("practice-panel"));
 $("#admin-open").addEventListener("click", () => { openPanel("admin-panel"); checkAdminSession(); });
@@ -463,34 +649,28 @@ $("#grading-image").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   $("#grading-file-summary").textContent = file ? file.name : "JPG, PNG или WebP · весь лист целиком";
   if (!file) return;
-  $("#grading-status").textContent = "Ищем QR-код…";
+  state.gradingScans = [];
+  $("#grading-result").hidden = true;
+  $("#grading-status").textContent = "Шаг 1: читаем QR «КЛЮЧ»…";
   try {
-    const code = await readQrFromImage(file);
-    if (code) {
-      $("#grading-code").value = code;
-      $("#grading-status").textContent = `Код ${code} найден. Можно проверять.`;
-    } else $("#grading-status").textContent = "QR не найден. Введите маленький код под QR вручную.";
-  } catch { $("#grading-status").textContent = "Не удалось прочитать QR. Введите код вручную."; }
+    const scan = await compileSheetScan(file);
+    state.gradingScans = [scan];
+    $("#key-readout").textContent = `КЛЮЧ: ${scan.key.length} ответов`;
+    $("#page-readout").textContent = `PAGE INFO: ${scan.pageInfo.questionCount} вопросов · ${scan.pageInfo.points.length} координат`;
+    $("#grading-status").textContent = "Оба QR прочитаны. Координаты кружков скомпилированы на устройстве.";
+  } catch (error) {
+    $("#key-readout").textContent = "КЛЮЧ: не прочитан";
+    $("#page-readout").textContent = "PAGE INFO: не прочитан";
+    $("#grading-status").textContent = error.message;
+  }
 });
 
-$("#grading-form").addEventListener("submit", async (event) => {
+$("#grading-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const file = $("#grading-image").files[0];
-  const code = $("#grading-code").value.trim().toUpperCase();
-  const button = $("#grade-button");
-  if (!file || !code) { $("#grading-status").textContent = "Добавьте фотографию и проверьте код бланка."; return; }
-  button.disabled = true;
-  button.textContent = "Проверяем…";
-  $("#grading-status").textContent = "Cloudflare AI выравнивает лист и читает закрашенные bubbles.";
-  try {
-    const form = new FormData();
-    form.set("image", file);
-    form.set("code", code);
-    const data = await requestJson("/api/admin/grade", { method: "POST", body: form });
-    renderGradingResult(data);
-    $("#grading-status").textContent = "Проверка завершена.";
-  } catch (error) { $("#grading-status").textContent = error.message; }
-  finally { button.disabled = false; button.textContent = "Проверить ответы"; }
+  const scan = state.gradingScans[0];
+  if (!scan) { $("#grading-status").textContent = "Сначала добавьте фотографию, на которой читаются оба QR."; return; }
+  renderGradingResult(scan);
+  $("#grading-status").textContent = "Проверка завершена локально, без отправки фотографии на сервер.";
 });
 
 $("#add-book").addEventListener("click", async () => {
