@@ -82,6 +82,11 @@ try {
   await page.click("label[for='mode-choice']");
   await page.waitForFunction(() => document.querySelector(".scan-qr svg"));
   assert.equal(await page.$$eval(".fiducial", (nodes) => nodes.length), 4);
+  assert.equal(await page.$$eval(".measure-tick", (nodes) => nodes.length), 200);
+  await page.emulateMediaType("print");
+  assert.equal(await page.$eval(".measure-tick--top", (node) => getComputedStyle(node).borderLeftWidth), "1px");
+  assert.equal(await page.$eval(".fiducial", (node) => getComputedStyle(node).borderTopWidth), "6px");
+  await page.emulateMediaType("screen");
   assert.equal(await page.$$eval(".answer-bubble", (nodes) => nodes.length), 20);
   assert.deepEqual(await page.$$eval(".machine-code strong", (nodes) => nodes.map((node) => node.textContent)), ["SCAN"]);
   assert.equal(await page.$eval(".machine-qr", (node) => getComputedStyle(node).width), "76px");
@@ -91,11 +96,13 @@ try {
     return options.length === 4 && options.every((option, index) => index === 0 || option.offsetTop > options[index - 1].offsetTop);
   })), true);
   const scanSheetPath = path.join(root, ".impeccable", "shots", "vocabulary-studio-scan-fixture.png");
+  const scanQrPath = path.join(root, ".impeccable", "shots", "vocabulary-studio-qr-fixture.png");
   await page.$eval(".sheet", (sheet) => {
     const key = sheet.dataset.answerKey.split("|")[2];
     const correctIndex = "ABCD".indexOf(key[0]);
     sheet.querySelectorAll(".question")[0].querySelectorAll(".answer-bubble")[correctIndex].style.background = "#111";
   });
+  await (await page.$(".scan-code-zone")).screenshot({ path: scanQrPath });
   await (await page.$(".sheet")).screenshot({ path: scanSheetPath });
   await page.$eval("#preview-title", (node) => node.scrollIntoView());
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-choice-1440.png", fullPage: false });
@@ -121,6 +128,8 @@ try {
   await page.click("#show-grading-tool");
   assert.equal(await page.$eval("#grading-tool", (node) => node.hidden), false);
   assert.equal(await page.$eval("#import-tool", (node) => node.hidden), true);
+  await (await page.$("#grading-qr")).uploadFile(scanQrPath);
+  await page.waitForFunction(() => document.querySelector("#grading-status")?.textContent.includes("Теперь сфотографируйте"));
   await (await page.$("#grading-image")).uploadFile(scanSheetPath);
   await page.waitForFunction(() => document.querySelector("#page-readout")?.textContent.includes("точность 1 px"));
   assert.equal(await page.$eval("#grading-status", (node) => node.textContent.includes("на устройстве")), true);

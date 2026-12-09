@@ -42,7 +42,7 @@ The product connects photo-based AI extraction, textbook page metadata, Englishâ
 - A worksheet may combine up to three stored page ranges from the same book; the third selector appears after the second range is chosen, and duplicate word records are removed automatically.
 - Compact ABCD worksheets inspect the longest prompt and option before choosing two or three columns. Three columns are used only when the real text-length limits are safe.
 - Scan-ready ABCD sheets include answer bubbles, four registration marks, perimeter measurement ticks, safe-zone guides, and one protected compact `SCAN` QR. It stores the page answer key plus a bit-packed layout: answer-column lane, first bubble height, and the short Aâ€“D intervals for every question.
-- Authenticated administrators can upload a full-sheet photo. The browser reads the `SCAN` QR, derives a perspective transform from it and the four corner marks, reconstructs each bubble coordinate to approximately one print pixel, and selects the most probable filled choice locally. Test photos and marked answers are not sent to Workers AI or stored in D1.
+- Authenticated administrators first photograph the `SCAN` QR at close range, then photograph the entire marked sheet. The browser decodes the key from the close-up, derives the sheet perspective from four corner marks, reconstructs each bubble coordinate to approximately one print pixel, and selects the most probable filled choice locally. Test photos and marked answers are not sent to Workers AI or stored in D1.
 - Exact textbook/course taxonomy beyond page ranges remains an open product decision.
 
 ## Brand Commitments

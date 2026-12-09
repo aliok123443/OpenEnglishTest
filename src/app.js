@@ -5,7 +5,7 @@ const PAPER = { width: 794, height: 1123 };
 const state = {
   books: [], ranges: [], practiceRanges: [], words: [], selected: [], mode: "fill",
   scale: 100, compact: true, scanReady: true, practice: [], practiceIndex: 0, practiceScore: 0,
-  choiceOptions: new Map(), selectionSignature: "", gradingScans: []
+  choiceOptions: new Map(), selectionSignature: "", gradingScans: [], gradingPageInfo: null
 };
 let wordLoadId = 0;
 
@@ -172,7 +172,9 @@ function pageCapacity(layout = worksheetLayout()) {
 
 function scanGuidesMarkup() {
   if (state.mode !== "choice" || !state.scanReady) return "";
-  return `<div class="scan-guides" aria-hidden="true"><i class="fiducial fiducial--tl"></i><i class="fiducial fiducial--tr"></i><i class="fiducial fiducial--bl"></i><i class="fiducial fiducial--br"></i><i class="measure-edge measure-edge--top"></i><i class="measure-edge measure-edge--right"></i><i class="measure-edge measure-edge--bottom"></i><i class="measure-edge measure-edge--left"></i><i class="scan-safe-zone"></i></div>`;
+  const horizontal = Array.from({ length: 41 }, (_, index) => `<i class="measure-tick measure-tick--top" style="left:${38 + index * 18}px"></i><i class="measure-tick measure-tick--bottom" style="left:${38 + index * 18}px"></i>`).join("");
+  const vertical = Array.from({ length: 59 }, (_, index) => `<i class="measure-tick measure-tick--left" style="top:${38 + index * 18}px"></i><i class="measure-tick measure-tick--right" style="top:${38 + index * 18}px"></i>`).join("");
+  return `<div class="scan-guides" aria-hidden="true"><i class="fiducial fiducial--tl"></i><i class="fiducial fiducial--tr"></i><i class="fiducial fiducial--bl"></i><i class="fiducial fiducial--br"></i>${horizontal}${vertical}<i class="scan-safe-zone"></i></div>`;
 }
 
 function qrSvg(payload, level = "M") {
@@ -639,12 +641,14 @@ function locateFiducial(imageData, predicted, markerSize, cornerIndex) {
   return best;
 }
 
-function refineHomographyWithFiducials(imageData, roughMatrix) {
+function homographyFromFiducials(imageData) {
   const source = [{ x: 19, y: 19 }, { x: 775, y: 19 }, { x: 775, y: 1104 }, { x: 19, y: 1104 }];
-  const center = transformPoint(roughMatrix, { x: 397, y: 561 });
-  const markerEdge = transformPoint(roughMatrix, { x: 409, y: 561 });
-  const markerSize = Math.max(5, Math.hypot(markerEdge.x - center.x, markerEdge.y - center.y));
-  const destination = source.map((point, index) => locateFiducial(imageData, transformPoint(roughMatrix, point), markerSize, index));
+  const markerSize = Math.max(5, 12 * Math.min(imageData.width / PAPER.width, imageData.height / PAPER.height));
+  const predicted = [
+    { x: imageData.width * .03, y: imageData.height * .03 }, { x: imageData.width * .97, y: imageData.height * .03 },
+    { x: imageData.width * .97, y: imageData.height * .97 }, { x: imageData.width * .03, y: imageData.height * .97 }
+  ];
+  const destination = source.map((point, index) => locateFiducial(imageData, predicted[index], markerSize, index));
   const matrix = [];
   const values = [];
   source.forEach((point, index) => {
@@ -676,15 +680,19 @@ function bubbleFillProbability(imageData, matrix, pagePoint) {
   return Math.max(0, Math.min(1, (darkness - (1 - localLight) * 0.35 - 0.06) / 0.52));
 }
 
-async function compileSheetScan(file) {
-  const imageData = await imageDataFromFile(file);
-  const codes = readAllQrCodes(imageData);
+async function readScanCode(file) {
+  const qrImage = await imageDataFromFile(file);
+  const codes = readAllQrCodes(qrImage);
   const scanResult = codes.find((item) => item.data.startsWith("VST2|"));
   const pageInfo = decodeScanCode(scanResult?.data);
-  if (!pageInfo) throw new Error("Не удалось прочитать компактный QR «SCAN». Сфотографируйте весь лист ровно и без бликов.");
+  if (!pageInfo) throw new Error("Не удалось прочитать QR «SCAN». Снимите его ближе, ровно и без бликов.");
   if (pageInfo.points.length !== pageInfo.questionCount * 4 || pageInfo.answers.length !== pageInfo.questionCount) throw new Error("SCAN-код содержит неполную схему листа.");
-  const roughMatrix = homographyFromQr(pageInfo, scanResult);
-  const matrix = refineHomographyWithFiducials(imageData, roughMatrix);
+  return pageInfo;
+}
+
+async function compileSheetScan(pageInfo, file) {
+  const imageData = await imageDataFromFile(file);
+  const matrix = homographyFromFiducials(imageData);
   const details = [];
   for (let questionIndex = 0; questionIndex < pageInfo.questionCount; questionIndex += 1) {
     const probabilities = pageInfo.points.slice(questionIndex * 4, questionIndex * 4 + 4).map((point) => bubbleFillProbability(imageData, matrix, point));
@@ -739,22 +747,44 @@ $("#practice-start").addEventListener("click", beginPractice);
 $("#page-images").addEventListener("change", (event) => { $("#file-summary").textContent = event.target.files.length ? `${event.target.files.length} фото выбрано` : "JPG, PNG или WebP · до 10 МБ"; });
 $("#show-import-tool").addEventListener("click", () => showAdminTool("import"));
 $("#show-grading-tool").addEventListener("click", () => showAdminTool("grading"));
-$("#grading-image").addEventListener("change", async (event) => {
+$("#grading-qr").addEventListener("change", async (event) => {
   const file = event.target.files[0];
-  $("#grading-file-summary").textContent = file ? file.name : "JPG, PNG или WebP · весь лист целиком";
-  if (!file) return;
+  $("#grading-qr-summary").textContent = file ? file.name : "Наведите камеру близко только на SCAN-код";
+  state.gradingPageInfo = null;
   state.gradingScans = [];
   $("#grading-result").hidden = true;
-  $("#grading-status").textContent = "Читаем компактный QR «SCAN»…";
+  if (!file) return;
+  $("#grading-status").textContent = "Читаем QR «SCAN»…";
   try {
-    const scan = await compileSheetScan(file);
-    state.gradingScans = [scan];
-    $("#key-readout").textContent = `SCAN: ${scan.key.length} ответов`;
-    $("#page-readout").textContent = `Схема: ${scan.pageInfo.questionCount} вопросов · точность 1 px`;
-    $("#grading-status").textContent = "SCAN-код прочитан. Схема кружков восстановлена на устройстве.";
+    state.gradingPageInfo = await readScanCode(file);
+    $("#key-readout").textContent = `SCAN: ${state.gradingPageInfo.answers.length} ответов`;
+    $("#page-readout").textContent = `Схема: ${state.gradingPageInfo.questionCount} вопросов · готова`;
+    $("#grading-status").textContent = "QR прочитан. Теперь сфотографируйте весь бланк целиком.";
   } catch (error) {
     $("#key-readout").textContent = "SCAN: не прочитан";
     $("#page-readout").textContent = "Схема: ожидается";
+    $("#grading-status").textContent = error.message;
+  }
+});
+$("#grading-image").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  $("#grading-file-summary").textContent = file ? file.name : "Весь лист и четыре угловые метки";
+  if (!file) return;
+  state.gradingScans = [];
+  $("#grading-result").hidden = true;
+  if (!state.gradingPageInfo) {
+    $("#grading-status").textContent = "Сначала выполните шаг 1: сфотографируйте QR «SCAN» крупно.";
+    event.target.value = "";
+    return;
+  }
+  $("#grading-status").textContent = "Ищем угловые метки и проверяем кружки на устройстве…";
+  try {
+    const scan = await compileSheetScan(state.gradingPageInfo, file);
+    state.gradingScans = [scan];
+    $("#key-readout").textContent = `SCAN: ${scan.key.length} ответов`;
+    $("#page-readout").textContent = `Схема: ${scan.pageInfo.questionCount} вопросов · точность 1 px`;
+    $("#grading-status").textContent = "Бланк готов к проверке. Фото обработано только на устройстве.";
+  } catch (error) {
     $("#grading-status").textContent = error.message;
   }
 });
@@ -762,7 +792,7 @@ $("#grading-image").addEventListener("change", async (event) => {
 $("#grading-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const scan = state.gradingScans[0];
-  if (!scan) { $("#grading-status").textContent = "Сначала добавьте фотографию, на которой читается QR «SCAN»."; return; }
+  if (!scan) { $("#grading-status").textContent = "Сначала сфотографируйте QR, затем весь бланк."; return; }
   renderGradingResult(scan);
   $("#grading-status").textContent = "Проверка завершена локально, без отправки фотографии на сервер.";
 });

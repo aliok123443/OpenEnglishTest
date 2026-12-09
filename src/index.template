@@ -139,12 +139,19 @@
           </div>
         </div>
         <section id="grading-tool" class="grading-tool" hidden aria-labelledby="grading-title">
-          <div class="import-heading"><div><h3 id="grading-title">Проверка ABCD</h3><p>Один компактный SCAN-код содержит ключ и сжатую схему кружков.</p></div><span>На устройстве</span></div>
+          <div class="import-heading"><div><h3 id="grading-title">Проверка ABCD</h3><p>Сначала снимите QR крупно, затем сфотографируйте весь бланк целиком.</p></div><span>На устройстве</span></div>
           <form id="grading-form" class="extract-form">
-            <label class="dropzone" for="grading-image">
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 13l2-2 3 3 2-2 3 3M9 9h.01"/></svg>
-              <strong>Добавить фото бланка</strong><span id="grading-file-summary">JPG, PNG или WebP · весь лист целиком</span>
-            </label>
+            <div class="scan-capture-steps">
+              <div class="capture-step"><b>1</b><label class="dropzone" for="grading-qr">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v6h-6v-2h4z"/></svg>
+                <strong>Сфотографировать QR</strong><span id="grading-qr-summary">Наведите камеру близко только на SCAN-код</span>
+              </label></div>
+              <div class="capture-step"><b>2</b><label class="dropzone" for="grading-image">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 13l2-2 3 3 2-2 3 3M9 9h.01"/></svg>
+                <strong>Сфотографировать бланк</strong><span id="grading-file-summary">Весь лист и четыре угловые метки</span>
+              </label></div>
+            </div>
+            <input id="grading-qr" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden required>
             <input id="grading-image" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden required>
             <div class="scan-readout" aria-live="polite"><span id="key-readout">SCAN: ожидается</span><span id="page-readout">Схема: ожидается</span></div>
             <button id="grade-button" class="button button-primary" type="submit">Проверить ответы</button>
