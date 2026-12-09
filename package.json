@@ -13,6 +13,7 @@
     "test:e2e": "node tests/e2e-single-html.mjs"
   },
   "devDependencies": {
+    "html2canvas": "^1.4.1",
     "jsqr": "^1.4.0",
     "pdfmake": "0.2.10",
     "puppeteer-core": "25.19.0",

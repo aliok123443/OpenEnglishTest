@@ -84,7 +84,7 @@ try {
   assert.equal(await page.$$eval(".fiducial", (nodes) => nodes.length), 4);
   assert.equal(await page.$$eval(".answer-bubble", (nodes) => nodes.length), 20);
   assert.deepEqual(await page.$$eval(".machine-code strong", (nodes) => nodes.map((node) => node.textContent)), ["SCAN"]);
-  assert.equal(await page.$eval(".machine-qr", (node) => getComputedStyle(node).width), "62px");
+  assert.equal(await page.$eval(".machine-qr", (node) => getComputedStyle(node).width), "76px");
   assert.equal(await page.$eval(".option-grid", (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 1);
   assert.equal(await page.$$eval(".option-grid", (nodes) => nodes.every((node) => {
     const options = [...node.children];
@@ -99,6 +99,16 @@ try {
   await (await page.$(".sheet")).screenshot({ path: scanSheetPath });
   await page.$eval("#preview-title", (node) => node.scrollIntoView());
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-choice-1440.png", fullPage: false });
+  await page.evaluate(() => {
+    window.__pdfDownload = null;
+    window.pdfMake.createPdf = (definition) => ({ download: (filename) => { window.__pdfDownload = { filename, pages: definition.content.length }; } });
+  });
+  await page.click("#pdf-button");
+  await page.waitForFunction(() => window.__pdfDownload || !document.querySelector("#action-status")?.textContent.includes("Готовим PDF"));
+  const pdfStatus = await page.$eval("#action-status", (node) => node.textContent);
+  assert.ok(await page.evaluate(() => window.__pdfDownload), pdfStatus);
+  assert.deepEqual(await page.evaluate(() => window.__pdfDownload), { filename: "Vocabulary_47–48_scan.pdf", pages: 1 });
+  assert.equal(await page.$eval("#action-status", (node) => node.textContent.includes("PDF скачан")), true);
   await page.click("label[for='mode-fill']");
 
   await page.click("#practice-open");

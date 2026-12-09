@@ -362,13 +362,58 @@ function fitPreviewSheets() {
   });
 }
 
-async function downloadPdf() {
-  if (!window.pdfMake || !state.selected.length) return;
-  if (state.mode === "choice" && state.scanReady) {
-    $("#action-status").textContent = "Для точных координат выберите «Печать», затем «Сохранить как PDF».";
-    window.print();
-    return;
+async function scanSheetsAsPdfContent() {
+  if (typeof window.html2canvas !== "function") throw new Error("Модуль точного PDF не загрузился. Обновите страницу и попробуйте ещё раз.");
+  const content = [];
+  for (const [index, sheet] of $$(".sheet--scan").entries()) {
+    const stage = document.createElement("div");
+    stage.className = "pdf-capture-stage";
+    stage.style.cssText = `position:fixed;left:-10000px;top:0;width:${PAPER.width}px;height:${PAPER.height}px;background:#fff;`;
+    const clone = sheet.cloneNode(true);
+    clone.style.transform = "none";
+    clone.style.outline = "0";
+    const safeZone = $(".scan-safe-zone", clone);
+    if (safeZone) { safeZone.style.borderColor = "transparent"; safeZone.style.boxShadow = "none"; }
+    stage.append(clone);
+    document.body.append(stage);
+    try {
+      const canvas = await window.html2canvas(clone, {
+        backgroundColor: "#ffffff", scale: 2, logging: false,
+        width: PAPER.width, height: PAPER.height, windowWidth: PAPER.width, windowHeight: PAPER.height,
+        useCORS: true,
+        onclone: (clonedDocument) => {
+          const captureStyles = clonedDocument.createElement("style");
+          captureStyles.textContent = `
+            html, body { background-color: #fff !important; color: #17212b !important; }
+            .pdf-capture-stage, .pdf-capture-stage * { color: #17212b !important; border-color: #17212b !important; outline-color: transparent !important; box-shadow: none !important; }
+            .pdf-capture-stage .sheet { background-color: #fff !important; }
+            .pdf-capture-stage .sheet-watermark { color: #204f9d !important; }
+            .pdf-capture-stage .sheet-header span { color: #596773 !important; }
+            .pdf-capture-stage .scan-safe-zone { border-color: transparent !important; }
+          `;
+          clonedDocument.head.append(captureStyles);
+        }
+      });
+      content.push({ image: canvas.toDataURL("image/png"), width: 595.28, height: 841.89, ...(index ? { pageBreak: "before" } : {}) });
+    } finally { stage.remove(); }
   }
+  return content;
+}
+
+async function downloadPdf() {
+  if (!state.selected.length) return;
+  const button = $("#pdf-button");
+  button.disabled = true;
+  $("#action-status").textContent = "Готовим PDF…";
+  try {
+    if (!window.pdfMake) throw new Error("Модуль PDF не загрузился. Обновите страницу и попробуйте ещё раз.");
+    if (state.mode === "choice" && state.scanReady) {
+      const content = await scanSheetsAsPdfContent();
+      const pagesLabel = worksheetPagesLabel();
+      window.pdfMake.createPdf({ pageSize: { width: 595.28, height: 841.89 }, pageMargins: 0, content }).download(`Vocabulary_${pagesLabel.replaceAll(" + ", "_")}_scan.pdf`);
+      $("#action-status").textContent = "PDF скачан с точной разметкой SCAN.";
+      return;
+    }
   const book = selectedBook();
   const pagesLabel = worksheetPagesLabel();
   const layout = worksheetLayout();
@@ -411,6 +456,12 @@ async function downloadPdf() {
     styles: { title: { fontSize: 20 * factor, bold: true, margin: [0, 0, 0, 4] } }, content,
     watermark: { text: "aliok123443", color: "#204f9d", opacity: 0.1, bold: true, angle: -55, fontSize: 112 }
   }).download(`Vocabulary_${pagesLabel.replaceAll(" + ", "_")}.pdf`);
+    $("#action-status").textContent = "PDF скачан.";
+  } catch (error) {
+    $("#action-status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function openPanel(id) {
