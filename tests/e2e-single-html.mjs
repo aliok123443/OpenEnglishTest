@@ -80,15 +80,22 @@ try {
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-390.png", fullPage: false });
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
   await page.click("label[for='mode-choice']");
-  await page.waitForFunction(() => document.querySelector(".scan-code small")?.textContent !== "создаём код");
+  await page.waitForFunction(() => document.querySelector(".key-qr svg") && document.querySelector(".page-info-qr svg"));
   assert.equal(await page.$$eval(".fiducial", (nodes) => nodes.length), 4);
   assert.equal(await page.$$eval(".answer-bubble", (nodes) => nodes.length), 20);
-  assert.equal(await page.$eval(".scan-qr svg", (node) => node.tagName.toLowerCase()), "svg");
+  assert.deepEqual(await page.$$eval(".machine-code strong", (nodes) => nodes.map((node) => node.textContent)), ["КЛЮЧ", "PAGE INFO"]);
   assert.equal(await page.$eval(".option-grid", (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 1);
   assert.equal(await page.$$eval(".option-grid", (nodes) => nodes.every((node) => {
     const options = [...node.children];
     return options.length === 4 && options.every((option, index) => index === 0 || option.offsetTop > options[index - 1].offsetTop);
   })), true);
+  const scanSheetPath = path.join(root, ".impeccable", "shots", "vocabulary-studio-scan-fixture.png");
+  await page.$eval(".sheet", (sheet) => {
+    const key = sheet.dataset.answerKey.split("|")[2];
+    const correctIndex = "ABCD".indexOf(key[0]);
+    sheet.querySelectorAll(".question")[0].querySelectorAll(".answer-bubble")[correctIndex].style.background = "#111";
+  });
+  await (await page.$(".sheet")).screenshot({ path: scanSheetPath });
   await page.$eval("#preview-title", (node) => node.scrollIntoView());
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-choice-1440.png", fullPage: false });
   await page.click("label[for='mode-fill']");
@@ -103,6 +110,14 @@ try {
   await page.click("#show-grading-tool");
   assert.equal(await page.$eval("#grading-tool", (node) => node.hidden), false);
   assert.equal(await page.$eval("#import-tool", (node) => node.hidden), true);
+  await (await page.$("#grading-image")).uploadFile(scanSheetPath);
+  await page.waitForFunction(() => document.querySelector("#page-readout")?.textContent.includes("координат"));
+  assert.equal(await page.$eval("#grading-status", (node) => node.textContent.includes("на устройстве")), true);
+  await page.click("#grade-button");
+  const gradingText = await page.$eval("#grading-result", (node) => node.textContent);
+  assert.equal(gradingText.includes("локально"), true);
+  assert.equal(gradingText.includes("1 из 5"), true, gradingText);
+  assert.equal(gradingText.includes("уверенно отмечено 1"), true, gradingText);
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-grading-1440.png", fullPage: false });
   await page.click("#show-import-tool");
   const addedBook = `Focus ${Date.now()}`;
