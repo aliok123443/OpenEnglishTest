@@ -41,8 +41,8 @@ The product connects photo-based AI extraction, textbook page metadata, English�
 - Existing multiple-choice, fill-in, shuffle, print, PDF, and adaptive A4 pagination behavior should be preserved where applicable.
 - A worksheet may combine up to three stored page ranges from the same book; the third selector appears after the second range is chosen, and duplicate word records are removed automatically.
 - Compact ABCD worksheets inspect the longest prompt and option before choosing two or three columns. Three columns are used only when the real text-length limits are safe.
-- Scan-ready ABCD sheets include answer bubbles, four registration marks, perimeter measurement ticks, safe-zone guides, and a protected machine-code area with two QR codes. `КЛЮЧ` contains the correct answers; `PAGE INFO` contains the page number and quantized coordinates of every bubble.
-- Authenticated administrators can upload a full-sheet photo. The browser reads both QR codes, derives a perspective transform from the PAGE INFO QR, samples every encoded bubble coordinate, and selects the most probable filled choice locally. Test photos and marked answers are not sent to Workers AI or stored in D1.
+- Scan-ready ABCD sheets include answer bubbles, four registration marks, perimeter measurement ticks, safe-zone guides, and one protected compact `SCAN` QR. It stores the page answer key plus a bit-packed layout: answer-column lane, first bubble height, and the short A–D intervals for every question.
+- Authenticated administrators can upload a full-sheet photo. The browser reads the `SCAN` QR, derives a perspective transform from it and the four corner marks, reconstructs each bubble coordinate to approximately one print pixel, and selects the most probable filled choice locally. Test photos and marked answers are not sent to Workers AI or stored in D1.
 - Exact textbook/course taxonomy beyond page ranges remains an open product decision.
 
 ## Brand Commitments

@@ -61,7 +61,7 @@
           <div class="range-heading"><label for="worksheet-scale">Масштаб листа</label><output id="scale-output">100%</output></div>
           <input id="worksheet-scale" type="range" min="75" max="115" step="5" value="100">
           <label class="compact-toggle" for="compact-spaces"><input id="compact-spaces" type="checkbox" checked><span><strong>Compact spaces</strong><small>Уменьшить интервалы и поместить больше слов</small></span></label>
-          <label class="compact-toggle scan-option" for="scan-ready" hidden><input id="scan-ready" type="checkbox" checked><span><strong>Автопроверка</strong><small>Bubbles, метки и QR для проверки фотографии</small></span></label>
+          <label class="compact-toggle scan-option" for="scan-ready" hidden><input id="scan-ready" type="checkbox" checked><span><strong>Автопроверка</strong><small>Кружки, метки и компактный SCAN-код</small></span></label>
         </div>
         <button id="shuffle-button" class="button button-secondary button-wide" type="button" disabled>Перемешать слова</button>
         <div class="action-row">
@@ -139,14 +139,14 @@
           </div>
         </div>
         <section id="grading-tool" class="grading-tool" hidden aria-labelledby="grading-title">
-          <div class="import-heading"><div><h3 id="grading-title">Проверка ABCD</h3><p>Сначала читается КЛЮЧ, затем PAGE INFO с координатами кружков.</p></div><span>На устройстве</span></div>
+          <div class="import-heading"><div><h3 id="grading-title">Проверка ABCD</h3><p>Один компактный SCAN-код содержит ключ и сжатую схему кружков.</p></div><span>На устройстве</span></div>
           <form id="grading-form" class="extract-form">
             <label class="dropzone" for="grading-image">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 13l2-2 3 3 2-2 3 3M9 9h.01"/></svg>
               <strong>Добавить фото бланка</strong><span id="grading-file-summary">JPG, PNG или WebP · весь лист целиком</span>
             </label>
             <input id="grading-image" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden required>
-            <div class="scan-readout" aria-live="polite"><span id="key-readout">КЛЮЧ: ожидается</span><span id="page-readout">PAGE INFO: ожидается</span></div>
+            <div class="scan-readout" aria-live="polite"><span id="key-readout">SCAN: ожидается</span><span id="page-readout">Схема: ожидается</span></div>
             <button id="grade-button" class="button button-primary" type="submit">Проверить ответы</button>
             <p id="grading-status" class="status" role="status"></p>
           </form>

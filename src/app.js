@@ -205,7 +205,32 @@ function pageByte(value, maximum) {
   return Math.max(0, Math.min(255, Math.round(value / maximum * 255)));
 }
 
-function encodePageInfo(sheet, pageIndex, pageCount, startNumber) {
+function packBits(fields) {
+  const bytes = [];
+  let current = 0;
+  let used = 0;
+  for (const { value, bits } of fields) {
+    for (let shift = bits - 1; shift >= 0; shift -= 1) {
+      current = (current << 1) | ((value >> shift) & 1);
+      used += 1;
+      if (used === 8) { bytes.push(current); current = 0; used = 0; }
+    }
+  }
+  if (used) bytes.push(current << (8 - used));
+  return bytes;
+}
+
+function readBits(bytes, cursor, bits) {
+  let value = 0;
+  for (let index = 0; index < bits; index += 1) {
+    const bitIndex = cursor.offset + index;
+    value = (value << 1) | ((bytes[bitIndex >> 3] >> (7 - (bitIndex & 7))) & 1);
+  }
+  cursor.offset += bits;
+  return value;
+}
+
+function encodeScanCode(sheet, pageIndex, pageCount, startNumber) {
   const sheetRect = sheet.getBoundingClientRect();
   const scale = sheetRect.width / PAPER.width;
   const relativeRect = (node) => {
@@ -215,52 +240,79 @@ function encodePageInfo(sheet, pageIndex, pageCount, startNumber) {
       width: rect.width / scale, height: rect.height / scale
     };
   };
-  const pageQr = relativeRect($(".page-info-qr", sheet));
-  const bubbles = $$(".answer-bubble", sheet).map(relativeRect);
+  const scanQr = relativeRect($(".scan-qr", sheet));
+  const questions = $$(".question", sheet).map((question) => $$(".answer-bubble", question).map(relativeRect));
   const code = testIdentifier();
   const codeBytes = [...code].map((character) => character.charCodeAt(0));
+  const laneXs = [];
+  const questionGeometry = questions.map((bubbles) => {
+    const centers = bubbles.map((bubble) => ({
+      x: Math.round(bubble.x + bubble.width / 2),
+      y: Math.round(bubble.y + bubble.height / 2)
+    }));
+    let lane = laneXs.findIndex((x) => Math.abs(x - centers[0].x) <= 2);
+    if (lane < 0) { lane = laneXs.length; laneXs.push(centers[0].x); }
+    const deltas = centers.slice(1).map((point, index) => point.y - centers[index].y);
+    if (deltas.some((delta) => delta < 0 || delta > 63)) throw new Error("Интервалы ответов слишком велики для компактного SCAN-кода.");
+    return { lane, y: centers[0].y, deltas };
+  });
+  const laneBits = Math.max(1, Math.ceil(Math.log2(Math.max(2, laneXs.length))));
+  const pageAnswers = currentAnswerKey().slice(startNumber - 1, startNumber - 1 + questions.length);
+  const fields = [];
+  questionGeometry.forEach((geometry, index) => {
+    fields.push({ value: geometry.lane, bits: laneBits }, { value: geometry.y, bits: 11 });
+    geometry.deltas.forEach((delta) => fields.push({ value: delta, bits: 6 }));
+    fields.push({ value: Math.max(0, LETTERS.indexOf(pageAnswers[index])), bits: 2 });
+  });
   const bytes = [
-    1, pageIndex, pageCount, (startNumber >> 8) & 255, startNumber & 255, bubbles.length / 4, codeBytes.length,
-    pageByte(pageQr.x, PAPER.width), pageByte(pageQr.y, PAPER.height),
-    pageByte(pageQr.width, PAPER.width), pageByte(pageQr.height, PAPER.height), ...codeBytes
+    2, pageIndex, pageCount, (startNumber >> 8) & 255, startNumber & 255, questions.length, codeBytes.length,
+    pageByte(scanQr.x, PAPER.width), pageByte(scanQr.y, PAPER.height),
+    pageByte(scanQr.width, PAPER.width), pageByte(scanQr.height, PAPER.height), laneXs.length, laneBits, ...codeBytes
   ];
-  for (const bubble of bubbles) {
-    const x = Math.max(0, Math.min(4095, Math.round((bubble.x + bubble.width / 2) / PAPER.width * 4095)));
-    const y = Math.max(0, Math.min(4095, Math.round((bubble.y + bubble.height / 2) / PAPER.height * 4095)));
-    bytes.push(x >> 4, ((x & 15) << 4) | (y >> 8), y & 255);
-  }
-  return `VSP1|${bytesToBase64Url(Uint8Array.from(bytes))}`;
+  laneXs.forEach((x) => bytes.push((x >> 8) & 255, x & 255));
+  bytes.push(...packBits(fields));
+  return `VST2|${bytesToBase64Url(Uint8Array.from(bytes))}`;
 }
 
-function decodePageInfo(payload) {
-  if (!payload?.startsWith("VSP1|")) return null;
+function decodeScanCode(payload) {
+  if (!payload?.startsWith("VST2|")) return null;
   const bytes = base64UrlToBytes(payload.slice(5));
-  if (bytes[0] !== 1 || bytes.length < 12) return null;
+  if (bytes[0] !== 2 || bytes.length < 14) return null;
   const codeLength = bytes[6];
-  const code = String.fromCharCode(...bytes.slice(11, 11 + codeLength));
+  const laneCount = bytes[11];
+  const laneBits = bytes[12];
+  const codeStart = 13;
+  const code = String.fromCharCode(...bytes.slice(codeStart, codeStart + codeLength));
+  const laneStart = codeStart + codeLength;
+  const laneXs = [];
+  for (let index = 0; index < laneCount; index += 1) laneXs.push((bytes[laneStart + index * 2] << 8) | bytes[laneStart + index * 2 + 1]);
+  const geometryStart = laneStart + laneCount * 2;
+  const cursor = { offset: 0 };
   const points = [];
-  for (let index = 11 + codeLength; index + 2 < bytes.length; index += 3) {
-    const x = (bytes[index] << 4) | (bytes[index + 1] >> 4);
-    const y = ((bytes[index + 1] & 15) << 8) | bytes[index + 2];
-    points.push({ x: x / 4095 * PAPER.width, y: y / 4095 * PAPER.height });
+  let answers = "";
+  const geometryBytes = bytes.slice(geometryStart);
+  for (let index = 0; index < bytes[5]; index += 1) {
+    const lane = readBits(geometryBytes, cursor, laneBits);
+    let y = readBits(geometryBytes, cursor, 11);
+    const x = laneXs[lane];
+    points.push({ x, y });
+    for (let answer = 1; answer < 4; answer += 1) { y += readBits(geometryBytes, cursor, 6); points.push({ x, y }); }
+    answers += LETTERS[readBits(geometryBytes, cursor, 2)];
   }
   return {
     pageIndex: bytes[1], pageCount: bytes[2], startNumber: (bytes[3] << 8) | bytes[4], questionCount: bytes[5], code,
     qr: { x: bytes[7] / 255 * PAPER.width, y: bytes[8] / 255 * PAPER.height, width: bytes[9] / 255 * PAPER.width, height: bytes[10] / 255 * PAPER.height },
-    points
+    points, answers
   };
 }
 
 function renderMachineCodes(perPage, pageCount) {
-  const code = testIdentifier();
-  const keyPayload = `VSK1|${code}|${currentAnswerKey()}`;
   $$(".sheet--scan").forEach((sheet, pageIndex) => {
-    $(".key-qr", sheet).innerHTML = qrSvg(keyPayload, "M");
     const startNumber = pageIndex * perPage + 1;
-    const pagePayload = encodePageInfo(sheet, pageIndex, pageCount, startNumber);
-    $(".page-info-qr", sheet).innerHTML = qrSvg(pagePayload, "L");
-    sheet.dataset.pageInfo = pagePayload;
-    sheet.dataset.answerKey = keyPayload;
+    const payload = encodeScanCode(sheet, pageIndex, pageCount, startNumber);
+    $(".scan-qr", sheet).innerHTML = qrSvg(payload, "L");
+    sheet.dataset.scanCode = payload;
+    sheet.dataset.answerKey = `VSK1|${testIdentifier()}|${currentAnswerKey()}`;
   });
 }
 
@@ -288,7 +340,7 @@ function renderSheets() {
   ].join(";");
   const scanClass = state.mode === "choice" && state.scanReady ? " sheet--scan" : "";
   const columnClass = ` sheet--columns-${layout.columns}`;
-  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet sheet--${state.mode}${state.compact ? " sheet--compact" : ""}${scanClass}${columnClass}" style="${sheetStyle}">${scanGuidesMarkup()}<div class="sheet-watermark" aria-hidden="true">aliok123443</div>${scanClass ? `<div class="scan-code-zone" aria-label="Машиночитаемые данные листа"><div class="machine-code"><strong>КЛЮЧ</strong><div class="machine-qr key-qr"></div></div><div class="machine-code"><strong>PAGE INFO</strong><div class="machine-qr page-info-qr"></div></div></div>` : ""}<header class="sheet-header"><div><h3>Vocabulary Test</h3><span>${escapeHtml(book.name)} · Pages ${pagesLabel}</span></div><span class="sheet-page-count">${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines${scanClass ? " student-lines--scan" : ""}"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list question-list--dynamic">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol></article></div>`).join("");
+  $("#preview").innerHTML = pages.map((words, pageIndex) => `<div class="sheet-frame"><article class="sheet sheet--${state.mode}${state.compact ? " sheet--compact" : ""}${scanClass}${columnClass}" style="${sheetStyle}">${scanGuidesMarkup()}<div class="sheet-watermark" aria-hidden="true">aliok123443</div>${scanClass ? `<div class="scan-code-zone" aria-label="Код локальной проверки листа"><div class="machine-code"><strong>SCAN</strong><div class="machine-qr scan-qr"></div></div></div>` : ""}<header class="sheet-header"><div><h3>Vocabulary Test</h3><span>${escapeHtml(book.name)} · Pages ${pagesLabel}</span></div><span class="sheet-page-count">${pageIndex + 1} / ${pages.length}</span></header><div class="student-lines${scanClass ? " student-lines--scan" : ""}"><span>Name:</span><i></i><span>Date:</span><i></i></div><ol class="question-list question-list--dynamic">${words.map((word, index) => questionMarkup(word, pageIndex * perPage + index)).join("")}</ol></article></div>`).join("");
   $("#preview-summary").textContent = `${state.selected.length} слов · ${state.scale}% · ${state.compact ? "compact" : "обычные интервалы"}${state.mode === "choice" ? ` · ${layout.columns} колонки` : ""}`;
   $("#page-summary").textContent = `${pages.length} ${pages.length === 1 ? "страница" : "страницы"}`;
   $("#action-status").textContent = "Тест-лист готов";
@@ -465,11 +517,6 @@ function readAllQrCodes(imageData) {
   return found;
 }
 
-function decodeAnswerKey(payload) {
-  const match = payload?.match(/^VSK1\|([A-Z0-9]{6,20})\|([ABCD]{1,200})$/);
-  return match ? { code: match[1], answers: match[2] } : null;
-}
-
 function solveLinearSystem(matrix, values) {
   const size = values.length;
   const augmented = matrix.map((row, index) => [...row, values[index]]);
@@ -581,15 +628,11 @@ function bubbleFillProbability(imageData, matrix, pagePoint) {
 async function compileSheetScan(file) {
   const imageData = await imageDataFromFile(file);
   const codes = readAllQrCodes(imageData);
-  const keyResult = codes.find((item) => item.data.startsWith("VSK1|"));
-  const pageResult = codes.find((item) => item.data.startsWith("VSP1|"));
-  const key = decodeAnswerKey(keyResult?.data);
-  const pageInfo = decodePageInfo(pageResult?.data);
-  if (!key) throw new Error("Сначала не удалось прочитать QR «КЛЮЧ». Снимите специальный участок крупнее и чётче.");
-  if (!pageInfo) throw new Error("QR «PAGE INFO» не прочитан. На фото должен быть виден весь специальный участок.");
-  if (key.code !== pageInfo.code) throw new Error("КЛЮЧ и PAGE INFO относятся к разным тестам.");
-  if (pageInfo.points.length !== pageInfo.questionCount * 4) throw new Error("PAGE INFO содержит неполные координаты кружков.");
-  const roughMatrix = homographyFromQr(pageInfo, pageResult);
+  const scanResult = codes.find((item) => item.data.startsWith("VST2|"));
+  const pageInfo = decodeScanCode(scanResult?.data);
+  if (!pageInfo) throw new Error("Не удалось прочитать компактный QR «SCAN». Сфотографируйте весь лист ровно и без бликов.");
+  if (pageInfo.points.length !== pageInfo.questionCount * 4 || pageInfo.answers.length !== pageInfo.questionCount) throw new Error("SCAN-код содержит неполную схему листа.");
+  const roughMatrix = homographyFromQr(pageInfo, scanResult);
   const matrix = refineHomographyWithFiducials(imageData, roughMatrix);
   const details = [];
   for (let questionIndex = 0; questionIndex < pageInfo.questionCount; questionIndex += 1) {
@@ -598,9 +641,9 @@ async function compileSheetScan(file) {
     const confident = ranked[0].probability >= 0.58 && ranked[0].probability - ranked[1].probability >= 0.12;
     const number = pageInfo.startNumber + questionIndex;
     const selected = confident ? LETTERS[ranked[0].index] : "";
-    details.push({ number, selected, correct: key.answers[number - 1] || "", probability: ranked[0].probability, probabilities });
+    details.push({ number, selected, correct: pageInfo.answers[questionIndex] || "", probability: ranked[0].probability, probabilities });
   }
-  return { code: key.code, key: key.answers, pageInfo, details };
+  return { code: pageInfo.code, key: pageInfo.answers, pageInfo, details };
 }
 
 function renderGradingResult(scan) {
@@ -651,16 +694,16 @@ $("#grading-image").addEventListener("change", async (event) => {
   if (!file) return;
   state.gradingScans = [];
   $("#grading-result").hidden = true;
-  $("#grading-status").textContent = "Шаг 1: читаем QR «КЛЮЧ»…";
+  $("#grading-status").textContent = "Читаем компактный QR «SCAN»…";
   try {
     const scan = await compileSheetScan(file);
     state.gradingScans = [scan];
-    $("#key-readout").textContent = `КЛЮЧ: ${scan.key.length} ответов`;
-    $("#page-readout").textContent = `PAGE INFO: ${scan.pageInfo.questionCount} вопросов · ${scan.pageInfo.points.length} координат`;
-    $("#grading-status").textContent = "Оба QR прочитаны. Координаты кружков скомпилированы на устройстве.";
+    $("#key-readout").textContent = `SCAN: ${scan.key.length} ответов`;
+    $("#page-readout").textContent = `Схема: ${scan.pageInfo.questionCount} вопросов · точность 1 px`;
+    $("#grading-status").textContent = "SCAN-код прочитан. Схема кружков восстановлена на устройстве.";
   } catch (error) {
-    $("#key-readout").textContent = "КЛЮЧ: не прочитан";
-    $("#page-readout").textContent = "PAGE INFO: не прочитан";
+    $("#key-readout").textContent = "SCAN: не прочитан";
+    $("#page-readout").textContent = "Схема: ожидается";
     $("#grading-status").textContent = error.message;
   }
 });
@@ -668,7 +711,7 @@ $("#grading-image").addEventListener("change", async (event) => {
 $("#grading-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const scan = state.gradingScans[0];
-  if (!scan) { $("#grading-status").textContent = "Сначала добавьте фотографию, на которой читаются оба QR."; return; }
+  if (!scan) { $("#grading-status").textContent = "Сначала добавьте фотографию, на которой читается QR «SCAN»."; return; }
   renderGradingResult(scan);
   $("#grading-status").textContent = "Проверка завершена локально, без отправки фотографии на сервер.";
 });

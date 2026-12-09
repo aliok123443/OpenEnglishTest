@@ -80,10 +80,11 @@ try {
   await page.screenshot({ path: ".impeccable/shots/vocabulary-studio-main-390.png", fullPage: false });
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
   await page.click("label[for='mode-choice']");
-  await page.waitForFunction(() => document.querySelector(".key-qr svg") && document.querySelector(".page-info-qr svg"));
+  await page.waitForFunction(() => document.querySelector(".scan-qr svg"));
   assert.equal(await page.$$eval(".fiducial", (nodes) => nodes.length), 4);
   assert.equal(await page.$$eval(".answer-bubble", (nodes) => nodes.length), 20);
-  assert.deepEqual(await page.$$eval(".machine-code strong", (nodes) => nodes.map((node) => node.textContent)), ["КЛЮЧ", "PAGE INFO"]);
+  assert.deepEqual(await page.$$eval(".machine-code strong", (nodes) => nodes.map((node) => node.textContent)), ["SCAN"]);
+  assert.equal(await page.$eval(".machine-qr", (node) => getComputedStyle(node).width), "62px");
   assert.equal(await page.$eval(".option-grid", (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 1);
   assert.equal(await page.$$eval(".option-grid", (nodes) => nodes.every((node) => {
     const options = [...node.children];
@@ -111,7 +112,7 @@ try {
   assert.equal(await page.$eval("#grading-tool", (node) => node.hidden), false);
   assert.equal(await page.$eval("#import-tool", (node) => node.hidden), true);
   await (await page.$("#grading-image")).uploadFile(scanSheetPath);
-  await page.waitForFunction(() => document.querySelector("#page-readout")?.textContent.includes("координат"));
+  await page.waitForFunction(() => document.querySelector("#page-readout")?.textContent.includes("точность 1 px"));
   assert.equal(await page.$eval("#grading-status", (node) => node.textContent.includes("на устройстве")), true);
   await page.click("#grade-button");
   const gradingText = await page.$eval("#grading-result", (node) => node.textContent);
