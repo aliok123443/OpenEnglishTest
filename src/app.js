@@ -244,6 +244,7 @@ function encodeScanCode(sheet, pageIndex, pageCount, startNumber) {
     };
   };
   const scanQr = relativeRect($(".scan-qr", sheet));
+  const nameRect = relativeRect($(".student-lines--scan", sheet));
   const questions = $$(".question", sheet).map((question) => $$(".answer-bubble", question).map(relativeRect));
   const code = testIdentifier();
   const codeBytes = [...code].map((character) => character.charCodeAt(0));
@@ -268,23 +269,27 @@ function encodeScanCode(sheet, pageIndex, pageCount, startNumber) {
     fields.push({ value: Math.max(0, LETTERS.indexOf(pageAnswers[index])), bits: 2 });
   });
   const bytes = [
-    2, pageIndex, pageCount, (startNumber >> 8) & 255, startNumber & 255, questions.length, codeBytes.length,
+    3, pageIndex, pageCount, (startNumber >> 8) & 255, startNumber & 255, questions.length, codeBytes.length,
     pageByte(scanQr.x, PAPER.width), pageByte(scanQr.y, PAPER.height),
-    pageByte(scanQr.width, PAPER.width), pageByte(scanQr.height, PAPER.height), laneXs.length, laneBits, ...codeBytes
+    pageByte(scanQr.width, PAPER.width), pageByte(scanQr.height, PAPER.height),
+    pageByte(nameRect.x, PAPER.width), pageByte(nameRect.y, PAPER.height),
+    pageByte(nameRect.width, PAPER.width), pageByte(nameRect.height, PAPER.height),
+    laneXs.length, laneBits, ...codeBytes
   ];
   laneXs.forEach((x) => bytes.push((x >> 8) & 255, x & 255));
   bytes.push(...packBits(fields));
-  return `VST2|${bytesToBase64Url(Uint8Array.from(bytes))}`;
+  return `VST3|${bytesToBase64Url(Uint8Array.from(bytes))}`;
 }
 
 function decodeScanCode(payload) {
-  if (!payload?.startsWith("VST2|")) return null;
+  if (!/^VST[23]\|/.test(payload || "")) return null;
   const bytes = base64UrlToBytes(payload.slice(5));
-  if (bytes[0] !== 2 || bytes.length < 14) return null;
+  if (![2, 3].includes(bytes[0]) || bytes.length < 14) return null;
+  const extended = bytes[0] === 3;
   const codeLength = bytes[6];
-  const laneCount = bytes[11];
-  const laneBits = bytes[12];
-  const codeStart = 13;
+  const laneCount = bytes[extended ? 15 : 11];
+  const laneBits = bytes[extended ? 16 : 12];
+  const codeStart = extended ? 17 : 13;
   const code = String.fromCharCode(...bytes.slice(codeStart, codeStart + codeLength));
   const laneStart = codeStart + codeLength;
   const laneXs = [];
@@ -305,6 +310,7 @@ function decodeScanCode(payload) {
   return {
     pageIndex: bytes[1], pageCount: bytes[2], startNumber: (bytes[3] << 8) | bytes[4], questionCount: bytes[5], code,
     qr: { x: bytes[7] / 255 * PAPER.width, y: bytes[8] / 255 * PAPER.height, width: bytes[9] / 255 * PAPER.width, height: bytes[10] / 255 * PAPER.height },
+    nameRect: extended ? { x: bytes[11] / 255 * PAPER.width, y: bytes[12] / 255 * PAPER.height, width: bytes[13] / 255 * PAPER.width, height: bytes[14] / 255 * PAPER.height } : null,
     points, answers
   };
 }
@@ -581,7 +587,7 @@ async function readQrWithNativeDetector(file) {
     try {
       const detector = new BarcodeDetector({ formats: ["qr_code"] });
       const codes = await detector.detect(bitmap);
-      return codes.find((code) => code.rawValue?.startsWith("VST2|"))?.rawValue || null;
+      return codes.find((code) => /^VST[23]\|/.test(code.rawValue || ""))?.rawValue || null;
     } finally { bitmap.close(); }
   } catch { return null; }
 }
@@ -758,7 +764,7 @@ async function readScanCode(file) {
   let payload = nativePayload;
   if (!payload) {
     const qrImage = await imageDataFromFile(file);
-    payload = readAllQrCodes(qrImage).find((item) => item.data.startsWith("VST2|"))?.data;
+    payload = readAllQrCodes(qrImage).find((item) => /^VST[23]\|/.test(item.data))?.data;
   }
   const pageInfo = decodeScanCode(payload);
   if (!pageInfo) throw new Error("Не удалось прочитать QR «SCAN». Снимите его ближе, ровно и без бликов.");
@@ -767,9 +773,37 @@ async function readScanCode(file) {
   return pageInfo;
 }
 
+function cropRestoredRegion(imageData, matrix, rect) {
+  if (!rect) return "";
+  const region = {
+    x: Math.max(0, rect.x - 5), y: Math.max(0, rect.y - 5),
+    width: Math.min(PAPER.width - rect.x + 5, rect.width + 10), height: Math.min(PAPER.height - rect.y + 5, rect.height + 10)
+  };
+  const outputScale = 2.5;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(region.width * outputScale));
+  canvas.height = Math.max(1, Math.round(region.height * outputScale));
+  const context = canvas.getContext("2d");
+  const output = context.createImageData(canvas.width, canvas.height);
+  for (let y = 0; y < canvas.height; y += 1) for (let x = 0; x < canvas.width; x += 1) {
+    const source = transformPoint(matrix, { x: region.x + x / outputScale, y: region.y + y / outputScale });
+    const sourceX = Math.max(0, Math.min(imageData.width - 1, Math.round(source.x)));
+    const sourceY = Math.max(0, Math.min(imageData.height - 1, Math.round(source.y)));
+    const inputOffset = (sourceY * imageData.width + sourceX) * 4;
+    const outputOffset = (y * canvas.width + x) * 4;
+    output.data[outputOffset] = imageData.data[inputOffset];
+    output.data[outputOffset + 1] = imageData.data[inputOffset + 1];
+    output.data[outputOffset + 2] = imageData.data[inputOffset + 2];
+    output.data[outputOffset + 3] = 255;
+  }
+  context.putImageData(output, 0, 0);
+  return canvas.toDataURL("image/jpeg", .92);
+}
+
 async function compileSheetScan(pageInfo, file) {
   const imageData = await imageDataFromFile(file);
   const geometry = restoreGeometryFromGuides(imageData);
+  const nameCrop = cropRestoredRegion(imageData, geometry.matrix, pageInfo.nameRect);
   const details = [];
   for (let questionIndex = 0; questionIndex < pageInfo.questionCount; questionIndex += 1) {
     const probabilities = pageInfo.points.slice(questionIndex * 4, questionIndex * 4 + 4).map((point) => bubbleFillProbability(imageData, geometry, point));
@@ -779,7 +813,7 @@ async function compileSheetScan(pageInfo, file) {
     const selected = confident ? LETTERS[ranked[0].index] : "";
     details.push({ number, selected, correct: pageInfo.answers[questionIndex] || "", probability: ranked[0].probability, probabilities });
   }
-  return { code: pageInfo.code, key: pageInfo.answers, pageInfo, details, geometry: { tickCount: geometry.tickCount, markerScale: geometry.markerScale } };
+  return { code: pageInfo.code, key: pageInfo.answers, pageInfo, details, nameCrop, geometry: { tickCount: geometry.tickCount, markerScale: geometry.markerScale } };
 }
 
 function renderGradingResult(scan) {
@@ -789,7 +823,8 @@ function renderGradingResult(scan) {
   const total = calibratedDetails.length;
   const percent = total ? Math.round(correct / total * 100) : 0;
   const details = calibratedDetails.map((item) => `<span class="${item.selected === item.correct ? "" : "is-wrong"}">${item.number}: ${escapeHtml(item.selected || "—")} / ${item.correct} · ${Math.round(item.probability * 100)}%</span>`).join("");
-  $("#grading-result").innerHTML = `<div class="grading-score"><strong>${percent}%</strong><span>${correct} из ${total} · уверенно отмечено ${answered}</span></div><p>Код теста: ${escapeHtml(scan.code)} · страница ${scan.pageInfo.pageIndex + 1} из ${scan.pageInfo.pageCount}</p><p>Расчёт выполнен локально на этом устройстве.</p><div class="grading-details">${details}</div>`;
+  const name = scan.nameCrop ? `<figure class="student-name-crop"><figcaption>Имя ученика — фрагмент бланка</figcaption><img src="${scan.nameCrop}" alt="Вырезанное поле имени ученика"></figure>` : "";
+  $("#grading-result").innerHTML = `<div class="grading-score"><strong>${percent}%</strong><span>${correct} из ${total} · уверенно отмечено ${answered}</span></div>${name}<p>Код теста: ${escapeHtml(scan.code)} · страница ${scan.pageInfo.pageIndex + 1} из ${scan.pageInfo.pageCount}</p><p>Расчёт выполнен локально на этом устройстве.</p><div class="grading-details">${details}</div>`;
   $("#grading-result").hidden = false;
 }
 
