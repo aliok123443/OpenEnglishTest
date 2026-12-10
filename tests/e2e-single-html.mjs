@@ -89,7 +89,7 @@ try {
   await page.emulateMediaType("screen");
   assert.equal(await page.$$eval(".answer-bubble", (nodes) => nodes.length), 20);
   assert.deepEqual(await page.$$eval(".machine-code strong", (nodes) => nodes.map((node) => node.textContent)), ["SCAN"]);
-  assert.equal(await page.$eval(".machine-qr", (node) => getComputedStyle(node).width), "76px");
+  assert.equal(await page.$eval(".machine-qr", (node) => getComputedStyle(node).width), "96px");
   assert.equal(await page.$eval(".option-grid", (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length), 1);
   assert.equal(await page.$$eval(".option-grid", (nodes) => nodes.every((node) => {
     const options = [...node.children];
@@ -138,6 +138,7 @@ try {
   await page.waitForFunction(() => !document.querySelector("#grading-result")?.hidden);
   assert.equal(await page.$eval("#page-readout", (node) => node.textContent.includes("чёрточек")), true);
   const gradingText = await page.$eval("#grading-result", (node) => node.textContent);
+  assert.equal(await page.$eval(".student-name-crop img", (node) => node.naturalWidth > 0 && node.naturalHeight > 0), true);
   assert.equal(gradingText.includes("локально"), true);
   assert.equal(gradingText.includes("1 из 5"), true, gradingText);
   assert.equal(gradingText.includes("уверенно отмечено 1"), true, gradingText);
