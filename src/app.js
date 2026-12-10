@@ -5,7 +5,8 @@ const PAPER = { width: 794, height: 1123 };
 const state = {
   books: [], ranges: [], practiceRanges: [], words: [], selected: [], mode: "fill",
   scale: 100, compact: true, scanReady: true, practice: [], practiceIndex: 0, practiceScore: 0,
-  choiceOptions: new Map(), selectionSignature: "", gradingScans: [], gradingPageInfo: null
+  choiceOptions: new Map(), selectionSignature: "", gradingScans: [], gradingPageInfo: null,
+  gradingQrFile: null, gradingSheetFile: null, cameraStream: null, cameraStep: "qr"
 };
 let wordLoadId = 0;
 
@@ -472,7 +473,7 @@ function openPanel(id) {
   document.body.classList.add("panel-open");
   panel.querySelector("button, input, select")?.focus();
 }
-function closePanel(panel) { panel.hidden = true; document.body.classList.remove("panel-open"); }
+function closePanel(panel) { if (panel.id === "admin-panel") stopScanCamera(); panel.hidden = true; document.body.classList.remove("panel-open"); }
 
 async function beginPractice() {
   const range = currentRange($("#practice-range"), state.practiceRanges);
@@ -526,6 +527,7 @@ function collectReview() {
 
 function showAdminTool(tool) {
   const grading = tool === "grading";
+  if (!grading) stopScanCamera();
   $("#import-tool").hidden = grading;
   $("#grading-tool").hidden = !grading;
   $("#show-import-tool").classList.toggle("is-active", !grading);
@@ -570,6 +572,20 @@ function readAllQrCodes(imageData) {
   return found;
 }
 
+async function readQrWithNativeDetector(file) {
+  if (!("BarcodeDetector" in globalThis) || typeof BarcodeDetector.getSupportedFormats !== "function") return null;
+  try {
+    const formats = await BarcodeDetector.getSupportedFormats();
+    if (!formats.includes("qr_code")) return null;
+    const bitmap = await createImageBitmap(file);
+    try {
+      const detector = new BarcodeDetector({ formats: ["qr_code"] });
+      const codes = await detector.detect(bitmap);
+      return codes.find((code) => code.rawValue?.startsWith("VST2|"))?.rawValue || null;
+    } finally { bitmap.close(); }
+  } catch { return null; }
+}
+
 function solveLinearSystem(matrix, values) {
   const size = values.length;
   const augmented = matrix.map((row, index) => [...row, values[index]]);
@@ -589,27 +605,51 @@ function solveLinearSystem(matrix, values) {
   return augmented.map((row) => row[size]);
 }
 
-function homographyFromQr(pageInfo, qrResult) {
-  const source = [
-    { x: pageInfo.qr.x, y: pageInfo.qr.y },
-    { x: pageInfo.qr.x + pageInfo.qr.width, y: pageInfo.qr.y },
-    { x: pageInfo.qr.x + pageInfo.qr.width, y: pageInfo.qr.y + pageInfo.qr.height },
-    { x: pageInfo.qr.x, y: pageInfo.qr.y + pageInfo.qr.height }
-  ];
-  const destination = [qrResult.location.topLeftCorner, qrResult.location.topRightCorner, qrResult.location.bottomRightCorner, qrResult.location.bottomLeftCorner];
-  const matrix = [];
-  const values = [];
-  source.forEach((point, index) => {
-    const target = destination[index];
-    matrix.push([point.x, point.y, 1, 0, 0, 0, -target.x * point.x, -target.x * point.y]); values.push(target.x);
-    matrix.push([0, 0, 0, point.x, point.y, 1, -target.y * point.x, -target.y * point.y]); values.push(target.y);
-  });
-  return solveLinearSystem(matrix, values);
-}
-
 function transformPoint(matrix, point) {
   const divisor = matrix[6] * point.x + matrix[7] * point.y + 1;
   return { x: (matrix[0] * point.x + matrix[1] * point.y + matrix[2]) / divisor, y: (matrix[3] * point.x + matrix[4] * point.y + matrix[5]) / divisor };
+}
+
+function darknessAt(imageData, x, y) {
+  const absoluteX = Math.max(0, Math.min(imageData.width - 1, Math.round(x)));
+  const absoluteY = Math.max(0, Math.min(imageData.height - 1, Math.round(y)));
+  const offset = (absoluteY * imageData.width + absoluteX) * 4;
+  return 1 - (imageData.data[offset] * .2126 + imageData.data[offset + 1] * .7152 + imageData.data[offset + 2] * .0722) / 255;
+}
+
+function homographyFromCorrespondences(source, destination) {
+  const rows = [];
+  const values = [];
+  source.forEach((point, index) => {
+    const x = point.x / PAPER.width;
+    const y = point.y / PAPER.height;
+    const target = destination[index];
+    rows.push([x, y, 1, 0, 0, 0, -target.x * x, -target.x * y]); values.push(target.x);
+    rows.push([0, 0, 0, x, y, 1, -target.y * x, -target.y * y]); values.push(target.y);
+  });
+  let solution;
+  if (rows.length === 8) solution = solveLinearSystem(rows, values);
+  else {
+    const normal = Array.from({ length: 8 }, () => Array(8).fill(0));
+    const right = Array(8).fill(0);
+    rows.forEach((row, rowIndex) => row.forEach((value, column) => {
+      right[column] += value * values[rowIndex];
+      row.forEach((other, otherColumn) => { normal[column][otherColumn] += value * other; });
+    }));
+    solution = solveLinearSystem(normal, right);
+  }
+  return [solution[0] / PAPER.width, solution[1] / PAPER.height, solution[2], solution[3] / PAPER.width, solution[4] / PAPER.height, solution[5], solution[6] / PAPER.width, solution[7] / PAPER.height];
+}
+
+function measureMarkerSize(imageData, center, expectedSize) {
+  const run = (horizontal) => {
+    let negative = 0; let positive = 0;
+    const limit = Math.ceil(expectedSize * 2.2);
+    while (negative < limit && darknessAt(imageData, center.x - (horizontal ? negative : 0), center.y - (horizontal ? 0 : negative)) > .42) negative += 1;
+    while (positive < limit && darknessAt(imageData, center.x + (horizontal ? positive : 0), center.y + (horizontal ? 0 : positive)) > .42) positive += 1;
+    return negative + positive - 1;
+  };
+  return Math.max(4, (run(true) + run(false)) / 2);
 }
 
 function locateFiducial(imageData, predicted, markerSize, cornerIndex) {
@@ -638,10 +678,27 @@ function locateFiducial(imageData, predicted, markerSize, cornerIndex) {
     }
   }
   if (best.score < 0.24) throw new Error("Не найдены четыре угловые метки. Сфотографируйте весь лист целиком.");
-  return best;
+  return { ...best, size: measureMarkerSize(imageData, best, markerSize) };
 }
 
-function homographyFromFiducials(imageData) {
+function locatePerimeterTick(imageData, roughMatrix, pagePoint, vertical, markerScale) {
+  const predicted = transformPoint(roughMatrix, pagePoint);
+  const directionPoint = transformPoint(roughMatrix, vertical ? { x: pagePoint.x, y: pagePoint.y + 5 } : { x: pagePoint.x + 5, y: pagePoint.y });
+  const length = Math.max(3, Math.hypot(directionPoint.x - predicted.x, directionPoint.y - predicted.y));
+  const unit = { x: (directionPoint.x - predicted.x) / length, y: (directionPoint.y - predicted.y) / length };
+  const search = Math.max(3, Math.ceil(markerScale * .55));
+  let best = { x: predicted.x, y: predicted.y, score: 0 };
+  for (let offsetY = -search; offsetY <= search; offsetY += 1) for (let offsetX = -search; offsetX <= search; offsetX += 1) {
+    const x = predicted.x + offsetX; const y = predicted.y + offsetY;
+    let score = 0;
+    for (let sample = -2; sample <= 2; sample += 1) score += darknessAt(imageData, x + unit.x * length * sample / 4, y + unit.y * length * sample / 4);
+    score /= 5;
+    if (score > best.score) best = { x, y, score };
+  }
+  return best.score >= .32 ? best : null;
+}
+
+function restoreGeometryFromGuides(imageData) {
   const source = [{ x: 19, y: 19 }, { x: 775, y: 19 }, { x: 775, y: 1104 }, { x: 19, y: 1104 }];
   const markerSize = Math.max(5, 12 * Math.min(imageData.width / PAPER.width, imageData.height / PAPER.height));
   const predicted = [
@@ -649,21 +706,37 @@ function homographyFromFiducials(imageData) {
     { x: imageData.width * .97, y: imageData.height * .97 }, { x: imageData.width * .03, y: imageData.height * .97 }
   ];
   const destination = source.map((point, index) => locateFiducial(imageData, predicted[index], markerSize, index));
-  const matrix = [];
-  const values = [];
-  source.forEach((point, index) => {
-    const target = destination[index];
-    matrix.push([point.x, point.y, 1, 0, 0, 0, -target.x * point.x, -target.x * point.y]); values.push(target.x);
-    matrix.push([0, 0, 0, point.x, point.y, 1, -target.y * point.x, -target.y * point.y]); values.push(target.y);
-  });
-  return solveLinearSystem(matrix, values);
+  const roughMatrix = homographyFromCorrespondences(source, destination);
+  const measuredMarkerScale = destination.reduce((sum, marker) => sum + marker.size, 0) / destination.length / 12;
+  const tickSources = [];
+  const tickTargets = [];
+  for (let index = 0; index < 41; index += 1) {
+    const x = 38 + index * 18;
+    for (const y of [18.5, 1104.5]) {
+      const match = locatePerimeterTick(imageData, roughMatrix, { x, y }, true, measuredMarkerScale * 12);
+      if (match) { tickSources.push({ x, y }); tickTargets.push(match); }
+    }
+  }
+  for (let index = 0; index < 59; index += 1) {
+    const y = 38 + index * 18;
+    for (const x of [18.5, 775.5]) {
+      const match = locatePerimeterTick(imageData, roughMatrix, { x, y }, false, measuredMarkerScale * 12);
+      if (match) { tickSources.push({ x, y }); tickTargets.push(match); }
+    }
+  }
+  const matrix = tickSources.length >= 24 ? homographyFromCorrespondences([...source, ...tickSources], [...destination, ...tickTargets]) : roughMatrix;
+  return { matrix, markerScale: measuredMarkerScale, tickCount: tickSources.length };
 }
 
-function bubbleFillProbability(imageData, matrix, pagePoint) {
+function bubbleFillProbability(imageData, geometry, pagePoint) {
+  const { matrix, markerScale } = geometry;
   const center = transformPoint(matrix, pagePoint);
-  const edgeX = transformPoint(matrix, { x: pagePoint.x + 5, y: pagePoint.y });
-  const edgeY = transformPoint(matrix, { x: pagePoint.x, y: pagePoint.y + 5 });
-  const radius = Math.max(3, (Math.hypot(edgeX.x - center.x, edgeX.y - center.y) + Math.hypot(edgeY.x - center.x, edgeY.y - center.y)) / 2);
+  const edgeX = transformPoint(matrix, { x: pagePoint.x + 4.5, y: pagePoint.y });
+  const edgeY = transformPoint(matrix, { x: pagePoint.x, y: pagePoint.y + 4.5 });
+  const projectedRadius = (Math.hypot(edgeX.x - center.x, edgeX.y - center.y) + Math.hypot(edgeY.x - center.x, edgeY.y - center.y)) / 2;
+  const projectedMarker = Math.hypot(transformPoint(matrix, { x: pagePoint.x + 12, y: pagePoint.y }).x - center.x, transformPoint(matrix, { x: pagePoint.x, y: pagePoint.y + 12 }).y - center.y) / 2;
+  const markerCalibration = projectedMarker > 0 ? markerScale / (projectedMarker / 12) : 1;
+  const radius = Math.max(2.5, projectedRadius * Math.max(.75, Math.min(1.3, markerCalibration)));
   let innerDark = 0; let innerCount = 0; let background = 0; let backgroundCount = 0;
   const extent = Math.ceil(radius * 2.4);
   for (let offsetY = -extent; offsetY <= extent; offsetY += 1) for (let offsetX = -extent; offsetX <= extent; offsetX += 1) {
@@ -681,28 +754,32 @@ function bubbleFillProbability(imageData, matrix, pagePoint) {
 }
 
 async function readScanCode(file) {
-  const qrImage = await imageDataFromFile(file);
-  const codes = readAllQrCodes(qrImage);
-  const scanResult = codes.find((item) => item.data.startsWith("VST2|"));
-  const pageInfo = decodeScanCode(scanResult?.data);
+  const nativePayload = await readQrWithNativeDetector(file);
+  let payload = nativePayload;
+  if (!payload) {
+    const qrImage = await imageDataFromFile(file);
+    payload = readAllQrCodes(qrImage).find((item) => item.data.startsWith("VST2|"))?.data;
+  }
+  const pageInfo = decodeScanCode(payload);
   if (!pageInfo) throw new Error("Не удалось прочитать QR «SCAN». Снимите его ближе, ровно и без бликов.");
   if (pageInfo.points.length !== pageInfo.questionCount * 4 || pageInfo.answers.length !== pageInfo.questionCount) throw new Error("SCAN-код содержит неполную схему листа.");
+  pageInfo.scanner = nativePayload ? "Google BarcodeDetector" : "Local QR fallback";
   return pageInfo;
 }
 
 async function compileSheetScan(pageInfo, file) {
   const imageData = await imageDataFromFile(file);
-  const matrix = homographyFromFiducials(imageData);
+  const geometry = restoreGeometryFromGuides(imageData);
   const details = [];
   for (let questionIndex = 0; questionIndex < pageInfo.questionCount; questionIndex += 1) {
-    const probabilities = pageInfo.points.slice(questionIndex * 4, questionIndex * 4 + 4).map((point) => bubbleFillProbability(imageData, matrix, point));
+    const probabilities = pageInfo.points.slice(questionIndex * 4, questionIndex * 4 + 4).map((point) => bubbleFillProbability(imageData, geometry, point));
     const ranked = probabilities.map((probability, index) => ({ probability, index })).sort((a, b) => b.probability - a.probability);
     const confident = ranked[0].probability >= 0.58 && ranked[0].probability - ranked[1].probability >= 0.12;
     const number = pageInfo.startNumber + questionIndex;
     const selected = confident ? LETTERS[ranked[0].index] : "";
     details.push({ number, selected, correct: pageInfo.answers[questionIndex] || "", probability: ranked[0].probability, probabilities });
   }
-  return { code: pageInfo.code, key: pageInfo.answers, pageInfo, details };
+  return { code: pageInfo.code, key: pageInfo.answers, pageInfo, details, geometry: { tickCount: geometry.tickCount, markerScale: geometry.markerScale } };
 }
 
 function renderGradingResult(scan) {
@@ -714,6 +791,79 @@ function renderGradingResult(scan) {
   const details = calibratedDetails.map((item) => `<span class="${item.selected === item.correct ? "" : "is-wrong"}">${item.number}: ${escapeHtml(item.selected || "—")} / ${item.correct} · ${Math.round(item.probability * 100)}%</span>`).join("");
   $("#grading-result").innerHTML = `<div class="grading-score"><strong>${percent}%</strong><span>${correct} из ${total} · уверенно отмечено ${answered}</span></div><p>Код теста: ${escapeHtml(scan.code)} · страница ${scan.pageInfo.pageIndex + 1} из ${scan.pageInfo.pageCount}</p><p>Расчёт выполнен локально на этом устройстве.</p><div class="grading-details">${details}</div>`;
   $("#grading-result").hidden = false;
+}
+
+function updateGradingCaptureState() {
+  $("#grade-button").disabled = !(state.gradingQrFile && state.gradingSheetFile);
+  $("#grading-qr-summary").classList.toggle("is-ready", Boolean(state.gradingQrFile));
+  $("#grading-file-summary").classList.toggle("is-ready", Boolean(state.gradingSheetFile));
+}
+
+function setCameraStep(step) {
+  state.cameraStep = step;
+  const sheet = step === "sheet";
+  $("#camera-guide").classList.toggle("camera-guide--sheet", sheet);
+  $("#camera-guide").classList.toggle("camera-guide--qr", !sheet);
+  $("#camera-instruction").textContent = sheet ? "Поместите весь лист и четыре угловых квадрата в рамку" : "Поместите только QR внутрь рамки";
+  $("#capture-scan-photo").textContent = sheet ? "Снять весь бланк" : "Снять QR";
+}
+
+function stopScanCamera() {
+  state.cameraStream?.getTracks().forEach((track) => track.stop());
+  state.cameraStream = null;
+  $("#scan-camera-video").srcObject = null;
+  $("#scan-camera-stage").hidden = true;
+}
+
+async function openScanCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    $("#grading-status").textContent = "Камера недоступна в этом браузере. Выберите две готовые фотографии ниже.";
+    $(".photo-fallback").open = true;
+    return;
+  }
+  try {
+    stopScanCamera();
+    state.gradingQrFile = null; state.gradingSheetFile = null; state.gradingScans = []; state.gradingPageInfo = null;
+    $("#grading-result").hidden = true;
+    $("#grading-qr-summary").textContent = "1. QR — ожидается";
+    $("#grading-file-summary").textContent = "2. Бланк — ожидается";
+    updateGradingCaptureState();
+    state.cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    $("#scan-camera-video").srcObject = state.cameraStream;
+    $("#scan-camera-stage").hidden = false;
+    setCameraStep("qr");
+    $("#grading-status").textContent = "Шаг 1: наведите камеру на QR и сами нажмите «Снять QR».";
+  } catch {
+    $("#grading-status").textContent = "Не удалось открыть камеру. Разрешите доступ или выберите готовые фотографии ниже.";
+    $(".photo-fallback").open = true;
+  }
+}
+
+function videoFrameBlob() {
+  const video = $("#scan-camera-video");
+  if (!video.videoWidth || !video.videoHeight) return Promise.reject(new Error("Камера ещё не готова. Подождите секунду."));
+  const canvas = $("#scan-camera-canvas");
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Не удалось сделать снимок.")), "image/jpeg", .94));
+}
+
+async function captureScanPhoto() {
+  try {
+    const blob = await videoFrameBlob();
+    if (state.cameraStep === "qr") {
+      state.gradingQrFile = blob;
+      $("#grading-qr-summary").textContent = "1. QR — снят";
+      setCameraStep("sheet");
+      $("#grading-status").textContent = "Шаг 2: отодвиньте камеру, поместите весь лист в рамку и сами нажмите кнопку.";
+    } else {
+      state.gradingSheetFile = blob;
+      $("#grading-file-summary").textContent = "2. Бланк — снят";
+      stopScanCamera();
+      $("#grading-status").textContent = "Оба снимка готовы. Нажмите «Проверить оба».";
+    }
+    updateGradingCaptureState();
+  } catch (error) { $("#grading-status").textContent = error.message; }
 }
 
 $("#book-select").addEventListener("change", loadRanges);
@@ -747,54 +897,41 @@ $("#practice-start").addEventListener("click", beginPractice);
 $("#page-images").addEventListener("change", (event) => { $("#file-summary").textContent = event.target.files.length ? `${event.target.files.length} фото выбрано` : "JPG, PNG или WebP · до 10 МБ"; });
 $("#show-import-tool").addEventListener("click", () => showAdminTool("import"));
 $("#show-grading-tool").addEventListener("click", () => showAdminTool("grading"));
-$("#grading-qr").addEventListener("change", async (event) => {
+$("#open-scan-camera").addEventListener("click", openScanCamera);
+$("#capture-scan-photo").addEventListener("click", captureScanPhoto);
+$("#close-scan-camera").addEventListener("click", stopScanCamera);
+$("#grading-qr").addEventListener("change", (event) => {
   const file = event.target.files[0];
-  $("#grading-qr-summary").textContent = file ? file.name : "Наведите камеру близко только на SCAN-код";
-  state.gradingPageInfo = null;
-  state.gradingScans = [];
+  state.gradingQrFile = file || null; state.gradingScans = []; state.gradingPageInfo = null;
+  $("#grading-qr-summary").textContent = file ? `1. QR — ${file.name}` : "1. QR — ожидается";
   $("#grading-result").hidden = true;
-  if (!file) return;
-  $("#grading-status").textContent = "Читаем QR «SCAN»…";
-  try {
-    state.gradingPageInfo = await readScanCode(file);
-    $("#key-readout").textContent = `SCAN: ${state.gradingPageInfo.answers.length} ответов`;
-    $("#page-readout").textContent = `Схема: ${state.gradingPageInfo.questionCount} вопросов · готова`;
-    $("#grading-status").textContent = "QR прочитан. Теперь сфотографируйте весь бланк целиком.";
-  } catch (error) {
-    $("#key-readout").textContent = "SCAN: не прочитан";
-    $("#page-readout").textContent = "Схема: ожидается";
-    $("#grading-status").textContent = error.message;
-  }
+  updateGradingCaptureState();
 });
-$("#grading-image").addEventListener("change", async (event) => {
+$("#grading-image").addEventListener("change", (event) => {
   const file = event.target.files[0];
-  $("#grading-file-summary").textContent = file ? file.name : "Весь лист и четыре угловые метки";
-  if (!file) return;
-  state.gradingScans = [];
+  state.gradingSheetFile = file || null; state.gradingScans = [];
+  $("#grading-file-summary").textContent = file ? `2. Бланк — ${file.name}` : "2. Бланк — ожидается";
   $("#grading-result").hidden = true;
-  if (!state.gradingPageInfo) {
-    $("#grading-status").textContent = "Сначала выполните шаг 1: сфотографируйте QR «SCAN» крупно.";
-    event.target.value = "";
-    return;
-  }
-  $("#grading-status").textContent = "Ищем угловые метки и проверяем кружки на устройстве…";
-  try {
-    const scan = await compileSheetScan(state.gradingPageInfo, file);
-    state.gradingScans = [scan];
-    $("#key-readout").textContent = `SCAN: ${scan.key.length} ответов`;
-    $("#page-readout").textContent = `Схема: ${scan.pageInfo.questionCount} вопросов · точность 1 px`;
-    $("#grading-status").textContent = "Бланк готов к проверке. Фото обработано только на устройстве.";
-  } catch (error) {
-    $("#grading-status").textContent = error.message;
-  }
+  updateGradingCaptureState();
+  if (state.gradingQrFile && state.gradingSheetFile) $("#grading-status").textContent = "Оба снимка готовы. Нажмите «Проверить оба».";
 });
 
-$("#grading-form").addEventListener("submit", (event) => {
+$("#grading-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const scan = state.gradingScans[0];
-  if (!scan) { $("#grading-status").textContent = "Сначала сфотографируйте QR, затем весь бланк."; return; }
-  renderGradingResult(scan);
-  $("#grading-status").textContent = "Проверка завершена локально, без отправки фотографии на сервер.";
+  if (!state.gradingQrFile || !state.gradingSheetFile) { $("#grading-status").textContent = "Сначала сделайте оба снимка: QR и весь бланк."; return; }
+  const button = $("#grade-button");
+  button.disabled = true;
+  $("#grading-status").textContent = "Google-сканер читает QR, затем алгоритм восстанавливает лист по чёрточкам…";
+  try {
+    state.gradingPageInfo = await readScanCode(state.gradingQrFile);
+    const scan = await compileSheetScan(state.gradingPageInfo, state.gradingSheetFile);
+    state.gradingScans = [scan];
+    $("#key-readout").textContent = `SCAN: ${scan.key.length} ответов · ${scan.pageInfo.scanner}`;
+    $("#page-readout").textContent = `Геометрия: ${scan.geometry.tickCount} чёрточек · квадрат ${scan.geometry.markerScale.toFixed(2)}×`;
+    renderGradingResult(scan);
+    $("#grading-status").textContent = "Оба снимка проверены локально, без отправки на сервер.";
+  } catch (error) { $("#grading-status").textContent = error.message; }
+  finally { updateGradingCaptureState(); }
 });
 
 $("#add-book").addEventListener("click", async () => {

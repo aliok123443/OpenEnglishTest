@@ -128,12 +128,15 @@ try {
   await page.click("#show-grading-tool");
   assert.equal(await page.$eval("#grading-tool", (node) => node.hidden), false);
   assert.equal(await page.$eval("#import-tool", (node) => node.hidden), true);
+  assert.equal(await page.$eval("#open-scan-camera", (node) => node.textContent), "Открыть камеру");
+  assert.equal(await page.$eval("#grade-button", (node) => node.disabled), true);
   await (await page.$("#grading-qr")).uploadFile(scanQrPath);
-  await page.waitForFunction(() => document.querySelector("#grading-status")?.textContent.includes("Теперь сфотографируйте"));
   await (await page.$("#grading-image")).uploadFile(scanSheetPath);
-  await page.waitForFunction(() => document.querySelector("#page-readout")?.textContent.includes("точность 1 px"));
-  assert.equal(await page.$eval("#grading-status", (node) => node.textContent.includes("на устройстве")), true);
+  await page.waitForFunction(() => !document.querySelector("#grade-button")?.disabled);
+  assert.equal(await page.$eval("#grading-status", (node) => node.textContent.includes("Проверить оба")), true);
   await page.click("#grade-button");
+  await page.waitForFunction(() => !document.querySelector("#grading-result")?.hidden);
+  assert.equal(await page.$eval("#page-readout", (node) => node.textContent.includes("чёрточек")), true);
   const gradingText = await page.$eval("#grading-result", (node) => node.textContent);
   assert.equal(gradingText.includes("локально"), true);
   assert.equal(gradingText.includes("1 из 5"), true, gradingText);
