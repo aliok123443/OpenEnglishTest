@@ -139,9 +139,9 @@
           </div>
         </div>
         <section id="grading-tool" class="grading-tool" hidden aria-labelledby="grading-title">
-          <div class="import-heading"><div><h3 id="grading-title">Проверка ABCD</h3><p>Сначала снимите QR крупно, затем сфотографируйте весь бланк целиком.</p></div><span>На устройстве</span></div>
+          <div class="import-heading"><div><h3 id="grading-title">Проверка ABCD</h3><p>Google-сканер сам прочитает QR на ходу; затем снимите весь бланк и проверьте оба кадра.</p></div><span>На устройстве</span></div>
           <form id="grading-form" class="extract-form">
-            <div class="camera-launch"><button id="open-scan-camera" class="button button-primary" type="button">Открыть камеру</button><p>Два ручных снимка: сначала QR, затем весь лист.</p></div>
+            <div class="camera-launch"><button id="open-scan-camera" class="button button-primary" type="button">Открыть камеру</button><p>QR считывается автоматически, снимок листа делаете вы.</p></div>
             <section id="scan-camera-stage" class="scan-camera-stage" hidden aria-label="Камера проверки">
               <div class="camera-viewport"><video id="scan-camera-video" autoplay playsinline muted></video><div id="camera-guide" class="camera-guide camera-guide--qr"><span id="camera-instruction">Поместите только QR внутрь рамки</span></div></div>
               <div class="camera-controls"><button id="capture-scan-photo" class="button button-primary" type="button">Снять QR</button><button id="close-scan-camera" class="button" type="button">Закрыть</button></div>

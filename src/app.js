@@ -6,7 +6,8 @@ const state = {
   books: [], ranges: [], practiceRanges: [], words: [], selected: [], mode: "fill",
   scale: 100, compact: true, scanReady: true, practice: [], practiceIndex: 0, practiceScore: 0,
   choiceOptions: new Map(), selectionSignature: "", gradingScans: [], gradingPageInfo: null,
-  gradingQrFile: null, gradingSheetFile: null, cameraStream: null, cameraStep: "qr"
+  gradingQrFile: null, gradingSheetFile: null, cameraStream: null, cameraStep: "qr",
+  liveQrDetector: null, liveQrTimer: 0, liveQrBusy: false
 };
 let wordLoadId = 0;
 
@@ -579,16 +580,25 @@ function readAllQrCodes(imageData) {
 }
 
 async function readQrWithNativeDetector(file) {
+  const detector = await getNativeQrDetector();
+  if (!detector) return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const codes = await detector.detect(bitmap);
+      return codes.find((code) => /^VST[23]\|/.test(code.rawValue || ""))?.rawValue || null;
+    } finally { bitmap.close(); }
+  } catch { return null; }
+}
+
+async function getNativeQrDetector() {
+  if (state.liveQrDetector) return state.liveQrDetector;
   if (!("BarcodeDetector" in globalThis) || typeof BarcodeDetector.getSupportedFormats !== "function") return null;
   try {
     const formats = await BarcodeDetector.getSupportedFormats();
     if (!formats.includes("qr_code")) return null;
-    const bitmap = await createImageBitmap(file);
-    try {
-      const detector = new BarcodeDetector({ formats: ["qr_code"] });
-      const codes = await detector.detect(bitmap);
-      return codes.find((code) => /^VST[23]\|/.test(code.rawValue || ""))?.rawValue || null;
-    } finally { bitmap.close(); }
+    state.liveQrDetector = new BarcodeDetector({ formats: ["qr_code"] });
+    return state.liveQrDetector;
   } catch { return null; }
 }
 
@@ -743,20 +753,37 @@ function bubbleFillProbability(imageData, geometry, pagePoint) {
   const projectedMarker = Math.hypot(transformPoint(matrix, { x: pagePoint.x + 12, y: pagePoint.y }).x - center.x, transformPoint(matrix, { x: pagePoint.x, y: pagePoint.y + 12 }).y - center.y) / 2;
   const markerCalibration = projectedMarker > 0 ? markerScale / (projectedMarker / 12) : 1;
   const radius = Math.max(2.5, projectedRadius * Math.max(.75, Math.min(1.3, markerCalibration)));
-  let innerDark = 0; let innerCount = 0; let background = 0; let backgroundCount = 0;
+  let refinedCenter = center;
+  let bestRing = -Infinity;
+  const search = Math.max(1, Math.round(radius * .45));
+  for (let offsetY = -search; offsetY <= search; offsetY += 1) for (let offsetX = -search; offsetX <= search; offsetX += 1) {
+    let ring = 0;
+    for (let angle = 0; angle < 16; angle += 1) {
+      const radians = angle / 16 * Math.PI * 2;
+      ring += darknessAt(imageData, center.x + offsetX + Math.cos(radians) * radius, center.y + offsetY + Math.sin(radians) * radius);
+    }
+    if (ring > bestRing) { bestRing = ring; refinedCenter = { x: center.x + offsetX, y: center.y + offsetY }; }
+  }
+  let innerDark = 0; let innerCount = 0; let darkPixels = 0; let background = 0; let backgroundCount = 0;
   const extent = Math.ceil(radius * 2.4);
   for (let offsetY = -extent; offsetY <= extent; offsetY += 1) for (let offsetX = -extent; offsetX <= extent; offsetX += 1) {
     const distance = Math.hypot(offsetX, offsetY);
-    const x = Math.round(center.x + offsetX); const y = Math.round(center.y + offsetY);
+    const x = Math.round(refinedCenter.x + offsetX); const y = Math.round(refinedCenter.y + offsetY);
     if (x < 0 || y < 0 || x >= imageData.width || y >= imageData.height) continue;
     const pixel = (y * imageData.width + x) * 4;
     const luminance = (imageData.data[pixel] * 0.2126 + imageData.data[pixel + 1] * 0.7152 + imageData.data[pixel + 2] * 0.0722) / 255;
-    if (distance <= radius * 0.58) { innerDark += 1 - luminance; innerCount += 1; }
+    if (distance <= radius * .62) { innerDark += 1 - luminance; innerCount += 1; }
     else if (distance >= radius * 1.45 && distance <= radius * 2.2) { background += luminance; backgroundCount += 1; }
   }
-  const darkness = innerCount ? innerDark / innerCount : 0;
   const localLight = backgroundCount ? background / backgroundCount : 1;
-  return Math.max(0, Math.min(1, (darkness - (1 - localLight) * 0.35 - 0.06) / 0.52));
+  for (let offsetY = -Math.ceil(radius * .62); offsetY <= Math.ceil(radius * .62); offsetY += 1) for (let offsetX = -Math.ceil(radius * .62); offsetX <= Math.ceil(radius * .62); offsetX += 1) {
+    if (Math.hypot(offsetX, offsetY) > radius * .62) continue;
+    if (darknessAt(imageData, refinedCenter.x + offsetX, refinedCenter.y + offsetY) > Math.max(.16, 1 - localLight + .18)) darkPixels += 1;
+  }
+  const meanDarkness = innerCount ? innerDark / innerCount : 0;
+  const coverage = innerCount ? darkPixels / innerCount : 0;
+  const correctedMean = Math.max(0, (meanDarkness - (1 - localLight) - .025) / .72);
+  return Math.max(0, Math.min(1, coverage * .58 + correctedMean * .42));
 }
 
 async function readScanCode(file) {
@@ -806,23 +833,26 @@ async function compileSheetScan(pageInfo, file) {
   const nameCrop = cropRestoredRegion(imageData, geometry.matrix, pageInfo.nameRect);
   const details = [];
   for (let questionIndex = 0; questionIndex < pageInfo.questionCount; questionIndex += 1) {
-    const probabilities = pageInfo.points.slice(questionIndex * 4, questionIndex * 4 + 4).map((point) => bubbleFillProbability(imageData, geometry, point));
+    const rawProbabilities = pageInfo.points.slice(questionIndex * 4, questionIndex * 4 + 4).map((point) => bubbleFillProbability(imageData, geometry, point));
+    const sortedRaw = [...rawProbabilities].sort((a, b) => a - b);
+    const paperBaseline = (sortedRaw[0] + sortedRaw[1]) / 2;
+    const probabilities = rawProbabilities.map((value) => Math.max(0, Math.min(1, (value - paperBaseline) / .32)));
     const ranked = probabilities.map((probability, index) => ({ probability, index })).sort((a, b) => b.probability - a.probability);
-    const confident = ranked[0].probability >= 0.58 && ranked[0].probability - ranked[1].probability >= 0.12;
+    const confident = ranked[0].probability >= .35 && rawProbabilities[ranked[0].index] - rawProbabilities[ranked[1].index] >= .08;
     const number = pageInfo.startNumber + questionIndex;
     const selected = confident ? LETTERS[ranked[0].index] : "";
-    details.push({ number, selected, correct: pageInfo.answers[questionIndex] || "", probability: ranked[0].probability, probabilities });
+    details.push({ number, selected, correct: pageInfo.answers[questionIndex] || "", probability: ranked[0].probability, probabilities, rawProbabilities });
   }
   return { code: pageInfo.code, key: pageInfo.answers, pageInfo, details, nameCrop, geometry: { tickCount: geometry.tickCount, markerScale: geometry.markerScale } };
 }
 
 function renderGradingResult(scan) {
-  const calibratedDetails = scan.details.map((item) => ({ ...item, selected: item.probability >= 0.62 ? item.selected : "" }));
+  const calibratedDetails = scan.details.map((item) => ({ ...item, selected: item.probability >= .35 ? item.selected : "" }));
   const answered = calibratedDetails.filter((item) => item.selected).length;
   const correct = calibratedDetails.filter((item) => item.selected === item.correct).length;
   const total = calibratedDetails.length;
   const percent = total ? Math.round(correct / total * 100) : 0;
-  const details = calibratedDetails.map((item) => `<span class="${item.selected === item.correct ? "" : "is-wrong"}">${item.number}: ${escapeHtml(item.selected || "—")} / ${item.correct} · ${Math.round(item.probability * 100)}%</span>`).join("");
+  const details = calibratedDetails.map((item) => `<span class="${item.selected === item.correct ? "" : "is-wrong"}"><b>${item.number}: ${escapeHtml(item.selected || "—")} / ${item.correct}</b><small>${item.probabilities.map((value, index) => `${LETTERS[index]} ${Math.round(value * 100)}%`).join(" · ")}</small></span>`).join("");
   const name = scan.nameCrop ? `<figure class="student-name-crop"><figcaption>Имя ученика — фрагмент бланка</figcaption><img src="${scan.nameCrop}" alt="Вырезанное поле имени ученика"></figure>` : "";
   $("#grading-result").innerHTML = `<div class="grading-score"><strong>${percent}%</strong><span>${correct} из ${total} · уверенно отмечено ${answered}</span></div>${name}<p>Код теста: ${escapeHtml(scan.code)} · страница ${scan.pageInfo.pageIndex + 1} из ${scan.pageInfo.pageCount}</p><p>Расчёт выполнен локально на этом устройстве.</p><div class="grading-details">${details}</div>`;
   $("#grading-result").hidden = false;
@@ -837,13 +867,57 @@ function updateGradingCaptureState() {
 function setCameraStep(step) {
   state.cameraStep = step;
   const sheet = step === "sheet";
+  if (sheet && state.liveQrTimer) { clearTimeout(state.liveQrTimer); state.liveQrTimer = 0; }
   $("#camera-guide").classList.toggle("camera-guide--sheet", sheet);
   $("#camera-guide").classList.toggle("camera-guide--qr", !sheet);
   $("#camera-instruction").textContent = sheet ? "Поместите весь лист и четыре угловых квадрата в рамку" : "Поместите только QR внутрь рамки";
   $("#capture-scan-photo").textContent = sheet ? "Снять весь бланк" : "Снять QR";
 }
 
+function scheduleLiveQrScan(delay = 140) {
+  if (!state.cameraStream || state.cameraStep !== "qr") return;
+  clearTimeout(state.liveQrTimer);
+  state.liveQrTimer = setTimeout(scanLiveQrVideo, delay);
+}
+
+async function scanLiveQrVideo() {
+  if (!state.cameraStream || state.cameraStep !== "qr" || state.liveQrBusy) return;
+  const video = $("#scan-camera-video");
+  if (video.readyState < 2) { scheduleLiveQrScan(180); return; }
+  state.liveQrBusy = true;
+  try {
+    const detector = await getNativeQrDetector();
+    if (!detector) {
+      $("#camera-instruction").textContent = "Google-сканер недоступен — поместите QR в рамку и нажмите «Снять QR»";
+      return;
+    }
+    const codes = await detector.detect(video);
+    const payload = codes.find((code) => /^VST[23]\|/.test(code.rawValue || ""))?.rawValue;
+    if (payload) {
+      const pageInfo = decodeScanCode(payload);
+      if (!pageInfo) throw new Error("QR прочитан, но формат листа не поддерживается.");
+      pageInfo.scanner = "Google BarcodeDetector Live";
+      state.gradingPageInfo = pageInfo;
+      state.gradingQrFile = await videoFrameBlob();
+      $("#grading-qr-summary").textContent = "1. QR — распознан Google-сканером";
+      setCameraStep("sheet");
+      updateGradingCaptureState();
+      $("#grading-status").textContent = "QR распознан на ходу. Теперь поместите весь лист в рамку и сами нажмите кнопку.";
+      return;
+    }
+    $("#camera-instruction").textContent = "Google-сканер ищет QR… держите код внутри рамки";
+  } catch {
+    $("#camera-instruction").textContent = "Не удалось прочитать QR на ходу — держите ровнее или нажмите кнопку вручную";
+  } finally {
+    state.liveQrBusy = false;
+    if (state.cameraStep === "qr") scheduleLiveQrScan();
+  }
+}
+
 function stopScanCamera() {
+  clearTimeout(state.liveQrTimer);
+  state.liveQrTimer = 0;
+  state.liveQrBusy = false;
   state.cameraStream?.getTracks().forEach((track) => track.stop());
   state.cameraStream = null;
   $("#scan-camera-video").srcObject = null;
@@ -865,9 +939,11 @@ async function openScanCamera() {
     updateGradingCaptureState();
     state.cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     $("#scan-camera-video").srcObject = state.cameraStream;
+    await $("#scan-camera-video").play();
     $("#scan-camera-stage").hidden = false;
     setCameraStep("qr");
-    $("#grading-status").textContent = "Шаг 1: наведите камеру на QR и сами нажмите «Снять QR».";
+    $("#grading-status").textContent = "Шаг 1: Google-сканер непрерывно ищет QR в видеопотоке.";
+    scheduleLiveQrScan(0);
   } catch {
     $("#grading-status").textContent = "Не удалось открыть камеру. Разрешите доступ или выберите готовые фотографии ниже.";
     $(".photo-fallback").open = true;
@@ -887,8 +963,10 @@ async function captureScanPhoto() {
   try {
     const blob = await videoFrameBlob();
     if (state.cameraStep === "qr") {
+      const pageInfo = await readScanCode(blob);
+      state.gradingPageInfo = pageInfo;
       state.gradingQrFile = blob;
-      $("#grading-qr-summary").textContent = "1. QR — снят";
+      $("#grading-qr-summary").textContent = `1. QR — прочитан (${pageInfo.scanner})`;
       setCameraStep("sheet");
       $("#grading-status").textContent = "Шаг 2: отодвиньте камеру, поместите весь лист в рамку и сами нажмите кнопку.";
     } else {
@@ -958,7 +1036,7 @@ $("#grading-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   $("#grading-status").textContent = "Google-сканер читает QR, затем алгоритм восстанавливает лист по чёрточкам…";
   try {
-    state.gradingPageInfo = await readScanCode(state.gradingQrFile);
+    state.gradingPageInfo = state.gradingPageInfo || await readScanCode(state.gradingQrFile);
     const scan = await compileSheetScan(state.gradingPageInfo, state.gradingSheetFile);
     state.gradingScans = [scan];
     $("#key-readout").textContent = `SCAN: ${scan.key.length} ответов · ${scan.pageInfo.scanner}`;
