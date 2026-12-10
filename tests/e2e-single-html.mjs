@@ -138,6 +138,7 @@ try {
   await page.waitForFunction(() => !document.querySelector("#grading-result")?.hidden);
   assert.equal(await page.$eval("#page-readout", (node) => node.textContent.includes("чёрточек")), true);
   const gradingText = await page.$eval("#grading-result", (node) => node.textContent);
+  assert.equal(gradingText.includes("100%"), true, gradingText);
   assert.equal(await page.$eval(".student-name-crop img", (node) => node.naturalWidth > 0 && node.naturalHeight > 0), true);
   assert.equal(gradingText.includes("локально"), true);
   assert.equal(gradingText.includes("1 из 5"), true, gradingText);
