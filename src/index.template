@@ -141,20 +141,18 @@
         <section id="grading-tool" class="grading-tool" hidden aria-labelledby="grading-title">
           <div class="import-heading"><div><h3 id="grading-title">Проверка ABCD</h3><p>Сначала снимите QR крупно, затем сфотографируйте весь бланк целиком.</p></div><span>На устройстве</span></div>
           <form id="grading-form" class="extract-form">
-            <div class="scan-capture-steps">
-              <div class="capture-step"><b>1</b><label class="dropzone" for="grading-qr">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v6h-6v-2h4z"/></svg>
-                <strong>Сфотографировать QR</strong><span id="grading-qr-summary">Наведите камеру близко только на SCAN-код</span>
-              </label></div>
-              <div class="capture-step"><b>2</b><label class="dropzone" for="grading-image">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 13l2-2 3 3 2-2 3 3M9 9h.01"/></svg>
-                <strong>Сфотографировать бланк</strong><span id="grading-file-summary">Весь лист и четыре угловые метки</span>
-              </label></div>
-            </div>
-            <input id="grading-qr" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden required>
-            <input id="grading-image" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden required>
+            <div class="camera-launch"><button id="open-scan-camera" class="button button-primary" type="button">Открыть камеру</button><p>Два ручных снимка: сначала QR, затем весь лист.</p></div>
+            <section id="scan-camera-stage" class="scan-camera-stage" hidden aria-label="Камера проверки">
+              <div class="camera-viewport"><video id="scan-camera-video" autoplay playsinline muted></video><div id="camera-guide" class="camera-guide camera-guide--qr"><span id="camera-instruction">Поместите только QR внутрь рамки</span></div></div>
+              <div class="camera-controls"><button id="capture-scan-photo" class="button button-primary" type="button">Снять QR</button><button id="close-scan-camera" class="button" type="button">Закрыть</button></div>
+            </section>
+            <canvas id="scan-camera-canvas" hidden></canvas>
+            <div class="capture-progress" aria-live="polite"><span id="grading-qr-summary">1. QR — ожидается</span><span id="grading-file-summary">2. Бланк — ожидается</span></div>
+            <details class="photo-fallback"><summary>Выбрать готовые фотографии</summary><div class="fallback-files"><label class="button" for="grading-qr">Фото QR</label><label class="button" for="grading-image">Фото бланка</label></div></details>
+            <input id="grading-qr" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+            <input id="grading-image" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
             <div class="scan-readout" aria-live="polite"><span id="key-readout">SCAN: ожидается</span><span id="page-readout">Схема: ожидается</span></div>
-            <button id="grade-button" class="button button-primary" type="submit">Проверить ответы</button>
+            <button id="grade-button" class="button button-primary" type="submit" disabled>Проверить оба</button>
             <p id="grading-status" class="status" role="status"></p>
           </form>
           <div id="grading-result" class="grading-result" hidden></div>
